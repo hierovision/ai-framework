@@ -16,6 +16,14 @@
   },
   "devDependencies": {
     "@types/node": "24.19.2",
+    "glob": "13.0.7",
+    "minimatch": "11.0.1",
+    "rimraf": "6.1.2",
     "typescript": "7.0.2"
+  },
+  "overrides": {
+    "glob": "13.0.7",
+    "minimatch": "11.0.1",
+    "rimraf": "6.1.2"
   }
 }
