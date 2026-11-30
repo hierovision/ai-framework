@@ -33,9 +33,10 @@ A **steady-state green run** is a weekly `eval-behavioral` workflow run on
    quarantined — are not "included" and therefore not required to pass).
 2. **Zero quarantine flips** — no eval entered or left quarantine during the
    run (`logs/quarantine.json` unchanged across the run).
-3. **Within the weekly SLA budget** — the run completes in `<= 120` minutes
-   wall time. The weekly default-depth suite has 26 included evals; the monthly
-   full suite has 110 included evals (see `reference/per-change-eval-sla.md`).
+3. **Within the weekly SLA budget** — the run completes within the `<= 120`
+   minute green-run budget. The selected suite is derived from the manifests at
+   run time; its cardinality is not restated here (see
+   `reference/per-change-eval-sla.md`).
 4. **On `main`** — the run is the scheduled weekly workflow on the `main`
    branch, not a PR, fork, or manual dispatch from a feature branch.
 
@@ -57,7 +58,7 @@ routing policy remains RM-039 / ADR-0013.)
 
 - Earliest candidate: the scheduled weekly run on **2026-09-21**.
 - Subsequent candidates: `2026-09-28`, `2026-10-05`, ...
-- RM-021 is satisfied by the weekly default-depth variant (26 evals) on the
+- RM-021 is satisfied by the weekly default-depth variant on the
   `opencode-go/deepseek-v4.1-flash` lane.
 - The first qualifying run's run ID and artifact link are recorded in
   `green-run-status.json` via
@@ -94,11 +95,8 @@ the same gate, unmodified, passing the full included suite on `main`.
 
 ## Sizing basis (resolved pass 3)
 
-The budget is `<= 120` min against the measured ~100s/eval: the full ~63-eval
-suite is ~105 min worst case (run 35392700424 measured ~100s/eval; the prior
-30s/eval estimate was imaginary). The ~105 min weekly duration is expected, not
-a defect, and does not disqualify a green run. This resolves the earlier
-sizing tension recorded in pass 2.
-
-Updated counts (RM-021, 2026-10-03): weekly default-depth = 26 included evals;
-monthly full suite = 110 included evals.
+Evaluate the weekly wall budget from the runner's selected suite at run time,
+not a cardinality copied into this document. `scripts/eval-report.py` derives
+suite size from the manifests, combines it with measured per-eval duration, and
+records the projection and its confidence. See `reference/per-change-eval-sla.md`
+for the measurement workflow and budget rules.

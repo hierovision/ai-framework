@@ -25,11 +25,11 @@ council procedure.
 | `council-ux` | `opencode-go/minimax-m3.1-flash` | MiniMax | end-user + developer experience |
 | `council-product` | `opencode-go/mimo-v2.6-pro` | Xiaomi | requirements fit, scope, priority |
 
-Frontier opt-in (user-requested only): `gemini-4-argon` + `muse-spark-1.3` +
-`deepseek/deepseek-flash`, one family per seat. Never upgrade models on your own.
-`claude-opus-5-5` and `gpt-5.6-sol` are catalog-listed but absent from
-opencode's runtime model registry (2026-10-25 probe), so they are not
-bindable.
+A frontier multi-family Zen council cannot currently be live-verified: the
+stored OpenCode key is expired (19 selected probes on 2026-11-28). The only
+current direct fallback is `deepseek/deepseek-flash` as a single-model
+fallback, not a full council. Restore frontier alternatives only after key
+replacement and fresh tier probes.
 
 ## Procedure
 

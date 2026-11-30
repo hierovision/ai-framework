@@ -1,7 +1,7 @@
 ---
 title: ai-framework Roadmap
 established: 2026-08-28
-last_triaged: 2026-11-10
+last_triaged: 2026-11-29
 rubric: impact-urgency   # switched from priority-1-5-composite on 2026-10-11 (RM-053 contract); prior scores preserved per row
 threshold: null   # no cut threshold in effect
 sources:
@@ -12,11 +12,12 @@ sources:
   - "plan follow-up blocks (pending RM-028 ingestion)"
   - ".opencode/plans/fix-consumer-security-exposure.md (Phase 2/3 residuals; 2026-11-07)"
   - "planner landscape dossier 2026-10-16 (.scratch/landscape-dossier-2026-10-16.md; five candidates vs the as-if-done framework)"
+  - "model-routing Stage C harness findings (2026-11-28)"
 ---
 
 # ai-framework Roadmap
 
-> Last triaged: 2026-11-10 · Rubric: impact-urgency (1–3 each; Score = Impact × Urgency) · Schema per skills/triaging-requirements/references/roadmap-format.md (merged 2026-10-11, PR #111)
+> Last triaged: 2026-11-29 · Rubric: impact-urgency (1–3 each; Score = Impact × Urgency) · Schema per skills/triaging-requirements/references/roadmap-format.md (merged 2026-10-11, PR #111)
 
 ## Summary
 
@@ -53,13 +54,14 @@ scoring uses the Rex Black rubric.
 - Detail files: per-ID provenance at docs/roadmap-detail/<ID>.md (relocated byte-exact 2026-10-11; owner ruling: no massive detail in the roadmap). Referenced from each row's Notes; consumed at design passes; pruned by the quarterly ALM review.
 - "plan" = `docs/maturity-plan.md`; issue refs = `hierovision/ai-framework#NN`.
 
-## Priority order (1–41)
+## Priority order (1–43)
 One list per horizon, rank order. Every line: `[ID](detail) (score) —
 title`. IDs link to that row's full record in `docs/roadmap-detail/`.
 Score = Impact × Urgency. `— in progress` marks the row under work.
 
-### Now (20)
+### Now (22)
 
+- [RM-078](docs/roadmap-detail/RM-078.md) (9) — Single-file fixture roots must target the parent directory
 - [RM-016](docs/roadmap-detail/RM-016.md) (6) — Eval-harness independence — sanitized skill staging
 - [RM-018](docs/roadmap-detail/RM-018.md) (6) — Next.js + Supabase stack reference for `designing-architecture`
 - [RM-019](docs/roadmap-detail/RM-019.md) (6) — Empty-result guard for the runtime-validation `council-ux` consult path
@@ -68,6 +70,7 @@ Score = Impact × Urgency. `— in progress` marks the row under work.
 - [RM-042](docs/roadmap-detail/RM-042.md) (6) — Model-policy checker CI hardening — offline suite + consumer-checker tests
 - [RM-066](docs/roadmap-detail/RM-066.md) (6) — Roadmap contract coherence — ordering + five more spec conflicts (consumer conformance scan)
 - [RM-075](docs/roadmap-detail/RM-075.md) (6) — Consumer security hardening — Phase 2 per-consumer remediation and handoff briefs
+- [RM-079](docs/roadmap-detail/RM-079.md) (6) — Provider quota windows must checkpoint, not become content failures
 - [RM-034](docs/roadmap-detail/RM-034.md) (4) — Plan body carries in-scope policy decisions (cold-executable plan-format)
 - [RM-036](docs/roadmap-detail/RM-036.md) (4) — Align implementing-features Step 11 with the git-workflow push/PR contract
 - [RM-037](docs/roadmap-detail/RM-037.md) (4) — Scoped-slice plan maintenance: History + plan-staging ownership
@@ -115,6 +118,7 @@ Score = Impact × Urgency. `— in progress` marks the row under work.
 
 | ID | Title | Outcome | Horizon | Category | Impact | Urgency | Score | Status | Success measure | Blocked-by | Sources | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
+| RM-078 | Single-file fixture roots must target the parent directory | — | Now | evaluation | 3 | 3 | 9 | open | A single-file fixture targets its parent directory and the regression suite proves valid artifacts without changing any assertions. | — | model-routing Stage C harness finding 2026-11-28 | 15 affected evals across 8 skills; pre-429 comparisons remain valid, affected cases are harness-invalid rather than model failures. detail: docs/roadmap-detail/RM-078.md. |
 | RM-016 | Eval-harness independence — sanitized skill staging | — | Now | evaluation | 3 | 2 | 6 | open | A re-run sourcing-external-skills suite shows zero answer-key reads with unchanged pass/fail — no weakened assertions. | — | 2026-09-28 triage (session) | fired 2026-09-28 (all 7 fresh-agent runs read the answer key); fix belongs in the behavioral runner. prev: 3 (priority-1-5-composite); detail: docs/roadmap-detail/RM-016.md. |
 | RM-018 | Next.js + Supabase stack reference for `designing-architecture` | — | Now | self-improvement | 2 | 3 | 6 | open | A Next.js + Supabase design pass selects the dedicated stack reference — no Vue-reference hand-translation. | — | hierovision/ai-framework#29; PLN design pass 2026-09-27 | fired 2026-09-27; re-anchored to paragon-learning-network (Decision 1, 2026-10-09). prev: 3 (priority-1-5-composite); detail: docs/roadmap-detail/RM-018.md. |
 | RM-019 | Empty-result guard for the runtime-validation `council-ux` consult path | — | Now | self-improvement | 2 | 3 | 6 | open | A runtime-validation pass records its consult outcome (clean / fallback / skip) — no silent lens loss. | — | RM-017 review 2026-09-28 | fired 2026-09-28 (RM-017 review); apply the RM-017 rule to the council-ux runtime path. prev: 3 (priority-1-5-composite); detail: docs/roadmap-detail/RM-019.md. |
@@ -123,11 +127,12 @@ Score = Impact × Urgency. `— in progress` marks the row under work.
 | RM-042 | Model-policy checker CI hardening — offline suite + consumer-checker tests | — | Now | tooling | 2 | 3 | 6 | open | The model-policy tools run inside quality-gates with a failing fixture naming the offending binding. | — | plan follow-up `go-first-model-bindings` (merged #96) | fired 2026-10-04 (scripts shipped without a CI slot or tests). prev: 3 (priority-1-5-composite); detail: docs/roadmap-detail/RM-042.md. |
 | RM-066 | Roadmap contract coherence — ordering + five more spec conflicts (consumer conformance scan) | — | Now | self-improvement | 3 | 2 | 6 | proposed | The shipped triage skill, roadmap-format, and checker are mutually coherent (one ordering rule, a defined proposed→open transition, one meaning for review) and a consumer can produce a conforming roadmap. | — | hierovision/ai-framework#113; consumer conformance scan 2026-10-12/13 (Stonegate-Software/paragon-learning-network) | fired 2026-10-12/13 (six conflicts: ordering, proposed→open, review meaning, Done-migration path, checker usability, section layout); same family as RM-053/RM-057 — the contract landed but the skill/format/checker were not brought along. detail: docs/roadmap-detail/RM-066.md |
 | RM-075 | Consumer security hardening — Phase 2 per-consumer remediation and handoff briefs | — | Now | integration | 3 | 2 | 6 | open | Every known consumer's exposure is fixed, dated-accepted, or decommissioned, and each of the five isolated per-repo passes leaves a verification record. | — | owner directive 2026-11-07; `.opencode/plans/fix-consumer-security-exposure.md`; RM-073 detail; `SECURITY.md` | fired 2026-11-06 (RM-073 done; Phase 2 downstream gate). Impact 3: five consumers retain exposures; Urgency 2: Phase 0 contained live credentials and Phase 1 landed propagation controls. detail: docs/roadmap-detail/RM-075.md |
+| RM-079 | Provider quota windows must checkpoint, not become content failures | — | Now | evaluation | 3 | 2 | 6 | open | A simulated 429 pauses content attempts as infrastructure, and resume continues only unmeasured cases with no duplicate verdicts or enabled Extra Usage. | — | model-routing Stage C `provider.go-limit` 2026-11-28T19:04:20Z | Pre-429 evidence is retained; post-429 cases are incomplete. The resume queue and reset boundary must be regression-tested without weakening assertions. detail: docs/roadmap-detail/RM-079.md. |
 | RM-034 | Plan body carries in-scope policy decisions (cold-executable plan-format) | — | Now | self-improvement | 2 | 2 | 4 | open | A cold implementer executes an in-scope user-frozen policy phase from the plan body alone. | — | RM-031 candidate `phase-policy-detail-not-in-plan` (`.scratch/skill-gap-analysis/subagent-issues.md`, 2026-09-27) | fired 2026-09-27; plan-policy-into-body rule (RM-034). prev: 3 (priority-1-5-composite); detail: docs/roadmap-detail/RM-034.md. |
 | RM-036 | Align implementing-features Step 11 with the git-workflow push/PR contract | — | Now | self-improvement | 2 | 2 | 4 | open | Skill body and git-workflow state ONE push/PR contract; an implement pass lands branch + PR unprompted. | — | RM-031 candidate `implementer-stops-before-push-pr`; `reference/git-workflow.md` §Commit discipline / §Push, PR, merge | fired 2026-09-27 (pass ended local-only). prev: 3 (priority-1-5-composite); detail: docs/roadmap-detail/RM-036.md. |
 | RM-037 | Scoped-slice plan maintenance: History + plan-staging ownership | — | Now | self-improvement | 2 | 2 | 4 | open | A scoped-slice pass records plan History and states who stages the tracked plan file. | — | RM-031 candidate `plan-file-maintenance-skipped-in-scoped-execution` (`.scratch/skill-gap-analysis/subagent-issues.md`, 2026-09-27) | fired 2026-09-27. prev: 3 (priority-1-5-composite); detail: docs/roadmap-detail/RM-037.md. |
 | RM-038 | Run-log emission for skill sessions — mandate or narrow the RM-001 contract | — | Now | observability | 2 | 2 | 4 | open | Skill sessions emit a kind=skill run-log record, or observing-runs narrows the RM-001 contract explicitly. | — | RM-031 candidate `session-run-not-logged`; RM-001 acceptance ("every skill/agent invocation") vs the convention-based default (`skills/observing-runs/references/schema.md`) | fired 2026-09-27 (no run-log record in a real skill session). prev: 3 (priority-1-5-composite); detail: docs/roadmap-detail/RM-038.md. |
-| RM-043 | Re-align `optimizing-model-routing` deferred evals with the Go-first policy | — | Now | evaluation | 2 | 2 | 4 | open | The deferred optimizing-model-routing evals match the recorded Go-first policy and the skill's doctrine. | — | plan follow-up `go-first-model-bindings` (merged #96) | fired 2026-10-04 (policy flip made the fixture doctrine stale). prev: 3 (priority-1-5-composite); detail: docs/roadmap-detail/RM-043.md. |
+| RM-043 | Re-align `optimizing-model-routing` deferred evals with the Go-first policy | — | Now | evaluation | 2 | 2 | 4 | open | Deferred routing evals enforce Go-first doctrine and canonical proposal decisions with failable semantic checks and two-turn apply/stop evidence. | — | plan follow-up `go-first-model-bindings` (merged #96); model-routing Stage C semantic review 2026-11-28 | fired 2026-10-04 (policy flip made fixture doctrine stale); expanded 2026-11-28 after surface predicates passed an incorrect triager free and implementer Go proposal — semantic contradiction must override a surface green. detail: docs/roadmap-detail/RM-043.md. |
 | RM-044 | Run-vehicle/supervision hardening from the go-first + run-vehicle sessions | — | Now | self-improvement | 2 | 2 | 4 | open | Each supervision mechanic (heartbeat Z-format, conditional injection, empty-result classification) carries a hermetic test or recorded live proof. | — | plan follow-ups `run-vehicle-visibility` (#94) + `go-first-model-bindings` (#96) | fired 2026-10-04 (seat-validation dispatches + smoke logs). prev: 3 (priority-1-5-composite); detail: docs/roadmap-detail/RM-044.md. |
 | RM-051 | UX-consult trigger calibration for conversational surfaces (designing-architecture Step 5b) | — | Now | self-improvement | 2 | 2 | 4 | open | Step 5b consults only on interaction-semantics changes; copy-only changes record an explicit skip; the conversational brief covers message structure, labels, and truncation honesty. | — | hierovision/ai-framework#92; marvin-slack consults 2026-10-03 (user agreement recorded in the issue) | proposed (entered 2026-10-09, merged contracts keep it); fired 2026-10-03. prev: 3 (priority-1-5-composite); detail: docs/roadmap-detail/RM-051.md. |
 | RM-054 | Session-guard multi-wave scope, long-lived budget default, watch exit + kill-authority notes | — | Now | self-improvement | 2 | 2 | 4 | open | A new wave is supervised cleanly after a historical failure in the same tree; long-lived sessions are not aborted by the budget; --watch exits; kill authority documented or accepted. | — | paragon handoff 2026-10-09 appendix (§C); session `ses_ef8102f5dffevLUPFG0feyKAX8`; family of RM-045/RM-047/048 | fired 2026-10-09/10 (paragon guard appendix); (1)–(2) hermetic red-first tests, (3)–(4) documented contracts. prev: 3 (priority-1-5-composite); detail: docs/roadmap-detail/RM-054.md. |

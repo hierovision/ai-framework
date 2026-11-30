@@ -66,18 +66,18 @@ independent:
 
 | Agent | Go model | Family | Basis |
 |-------|----------|--------|-------|
-| `council` (chairman) | `opencode-go/qwen3.8-flash` | Qwen | user cost directive 2026-10-03 — max's AA 45 at ~13× the price rejected; seat validated 2026-10-04 (3/3 prompts via the opencode path) |
-| `council-performance` | `opencode-go/gpt-5.6-luna` | OpenAI | AA 37.3; `/responses` protocol — seat validated 2026-10-04 (3/3 prompts via the opencode path) |
-| `council-architecture` | `opencode-go/glm-5.3-flash` | Zhipu | AA 41.8; GLM-5.3 excluded on cost (2026-10-01) |
-| `council-security` | `opencode-go/deepseek-v4.1-flash` | DeepSeek | AA 45.1 (1017); this repo's measured eval lane |
-| `council-ux` | `opencode-go/minimax-m3.1-flash` | MiniMax | AA 42.7 (M3 29.2); native multimodal — seat validated 2026-10-25 (3/3 prompts via the opencode path) |
-| `council-product` | `opencode-go/mimo-v2.6-pro` | Xiaomi | AA 46.3 (flash 37.9) — seat validated 2026-10-25 (3/3; one transient 60s timeout, passed on retry) |
+| `council` (chairman) | `opencode-go/qwen3.8-flash` | Qwen | chairman retained after fixed-lens comparison; Qwen4 Max is not promoted because its incident response wrote a forbidden file |
+| `council-performance` | `opencode-go/gpt-5.6-luna` | OpenAI | OpenAI family seat; unchanged in this pass |
+| `council-architecture` | `opencode-go/glm-5.3-flash` | Zhipu | AA 28; GLM-5.3 remains excluded on cost |
+| `council-security` | `opencode-go/deepseek-v4.1-flash` | DeepSeek | AA 32 (1017); this repo's measured CI eval lane |
+| `council-ux` | `opencode-go/minimax-m3.1-flash` | MiniMax | AA 29; native multimodal — unchanged in this pass |
+| `council-product` | `opencode-go/mimo-v2.6-pro` | Xiaomi | AA 30 — unchanged in this pass |
 
-Six families in six seats. A **Zen frontier council** (`gemini-4-argon` +
-`muse-spark-1.3` + `deepseek/deepseek-flash`) remains the explicit user
-opt-in; never upgrade models on your own. `claude-opus-5-5` and `gpt-5.6-sol`
-are catalog-listed but absent from opencode's runtime registry (2026-10-25),
-so they are no longer bindable.
+Six families in six seats. A **frontier multi-family Zen council cannot currently
+be live-verified**: the stored OpenCode key is expired (19 selected probes on
+2026-11-28). `deepseek/deepseek-flash` is the only live direct fallback, and a
+single-model fallback is not presented as a full council. Restore frontier
+alternatives only after key replacement and fresh tier probes.
 
 **Reasoning effort (`glm-5.3-flash`).** Z.AI's API accepts `reasoning_effort`
 only at `low` / `high` / `max` (default `max`), with `thinking` enabled.
