@@ -1,6 +1,6 @@
 ---
 description: Consolidate, trim, and prioritize the project backlog.
-model: opencode-go/kimi-k3.1-pro
+model: opencode-go/gemini-4-argon
 mode: all
 permissions:
   # Ordered rules — V2 evaluates the LAST matching rule.

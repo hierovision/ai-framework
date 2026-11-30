@@ -79,28 +79,19 @@ job ceiling absorbs a stall on the small selected set.
 ## Quota model
 
 `scripts/eval-report.py quota-projection` writes `quota-projection.json`
-(also uploaded by the weekly workflow). Pass-4 counts:
+(also uploaded by the weekly workflow). The generated artifact is the sole home
+of current values: this reference defines the model, not a snapshot of them.
 
-```json
-{
-  "weekly_run_min": 128.6,
-  "weekly_min_used": 514.4,
-  "per_change_run_min": 7,
-  "per_change_min_used": 105,
-  "prs_per_month_assumed": 15,
-  "projected_monthly": 619.4,
-  "guardrail_limit": 1800,
-  "updated": "2026-09-19"
-}
-```
+- `weekly_run_min` = included evals selected at run time × measured per-eval
+  minutes (`WEEKLY_MIN_PER_EVAL`).
+- `weekly_min_used` = `weekly_run_min` × weekly runs per month.
+- `per_change_run_min` = measured blended time for selected per-change evals.
+- `per_change_min_used` = `per_change_run_min` × assumed PR volume.
+- `projected_monthly` = the sum of the two monthly buckets, compared with the
+  guardrail below.
 
-- `weekly_run_min` = included evals x ~100s (`WEEKLY_MIN_PER_EVAL = 1.67`).
-  The current CI-included count is 77 (deferred + go/zen excluded).
-- `weekly_min_used` = `weekly_run_min` x 4 weeks.
-- `per_change_run_min` = 7 (blended 1-2 skill / <=6 harness evals).
-- `per_change_min_used` = 7 x 15 assumed PRs/month.
-- `projected_monthly` = sum of the two monthly buckets (~619 min, well under
-  the 1,800 guardrail).
+Do not copy the selected-eval total into this document. The manifests and
+runner are authoritative and may change independently.
 
 ## Probe → extrapolate (measure small, project the suite)
 
@@ -124,16 +115,15 @@ number a probe can estimate (RM-021, 2026-09-29). The loop:
 
 A projection off one probe is an estimate, not a result — label it so.
 
-**Measured constants — Go eval lane (2026-09-29).** Full sharded suite
-(`opencode-go/deepseek-v4.1-flash`, 6 shards, 111 evals): **59 min run wall**
-(slowest shard ~58 min), **4.68 M in / 0.33 M out tokens**, **~$1.8**
-allowance-equivalent, 52/107 verdicts passing, 133 infra records. Depth policy
-(user directive 2026-09-29): **weekly = default per skill (26 evals ≈ ¼ the
-cost and ~15 min); monthly = full suite**. The lane model is
+**Measured evidence — Go eval lane (2026-09-29).** A full sharded run on
+`opencode-go/deepseek-v4.1-flash` measured **59 min run wall** (slowest shard
+~58 min), **4.68 M in / 0.33 M out tokens**, and **~$1.8**
+allowance-equivalent. Depth policy (user directive 2026-09-29): **weekly =
+default per skill; monthly = full included suite**. The lane model is
 `opencode-go/deepseek-v4.1-flash`: `gpt-6-luna` probed well (34 s / 168 s) but
-failed 3/3 CI canaries of `designing-architecture#1` (premature stops → dead
-sessions), and `mimo-v2.6-flash` measured 2× slower — both rejected. The saving
-is the reduced depth, not a cheaper model. **Cost is now measured, not
+failed all three CI canaries of `designing-architecture#1` (premature stops → dead
+sessions), and `mimo-v2.6-flash` measured 2× slower — both rejected. Reduced
+depth supplies the saving, not a cheaper model. **Cost is measured, not
 estimated** — the runner records provider-reported `cost` per eval, so
 `suite-projection` reports `cost_basis: measured …` and no price table is
 needed.
@@ -156,7 +146,7 @@ The 1,800 limit is the 90% guardrail; the absolute cap is 2,000.
 | 1. Pre-commit hook | developer machine | 0 | ~14s/commit |
 | 2. Advisory pre-push | developer machine (opt-in) | 0 | ~30-60s/push |
 | 3. Per-change PR check | GitHub Actions | ~2-11 min/PR (marker-selected) | n/a |
-| Weekly full suite | GitHub Actions | ~129 min/week (77 evals) | n/a |
+| Weekly full suite | GitHub Actions | Derived from the selected suite and measured per-eval time | n/a |
 
 ## Concurrency evidence
 
@@ -179,8 +169,8 @@ CI response; eval-model A/B is unanswerable mid-window and is out of scope.
   gate: non-default evals only ever ran weekly, so their regression window is
   unchanged from RM-002. Skills without a `default` marker are surfaced in
   `coverage-gaps.no_default_marker` and fall back to their first eval.
-- **Known tension (recorded pass 4)**: the plan's weekly estimate assumed ~63
-  evals; the current CI-included count is 77, so at the measured ~100s/eval
-  the full suite is ~129 min, above the 120 min weekly ceiling. The weekly
-  workflow keeps `timeout-minutes: 120` per AC10. Re-baseline the ceiling or
-  shard the weekly suite before a full run can qualify as green.
+- **Budget review:** evaluate the weekly ceiling against the runner's current
+  selection and latest measured per-eval time. If the projection exceeds the
+  budget, re-baseline it from current evidence or shard the suite; do not carry
+  a historical included-eval total forward as though it were current. The
+  workflow's wall-time budget remains the green-run contract.

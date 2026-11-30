@@ -12,7 +12,7 @@
 #     light eval (vs 70 s), 168 s on the heavy one (vs 147 s), AA 37 intel at
 #     $0.10/$0.50 per M; mimo measured 2x slower on the same light eval (141 s)
 #     which risks the shard timeout. Alt: mimo-v2.6-flash (cheaper, slower).
-#   - Depth: weekly = default per skill (26 evals); monthly = full suite (110).
+#   - Depth: weekly = one default eval per skill; monthly = the full included suite.
 #   - Why shard: a full pass measured 70-300 s per eval (probe 2026-09-29) =
 #     ~4-6 h serial, over the 150-min job timeout and the 120-min green-run
 #     budget. Six measured-weight shards run in parallel, so the RUN wall time
@@ -41,10 +41,10 @@ name: Behavioral Eval (weekly)
 
 on:
   schedule:
-    # Mondays 10:30 UTC — DEFAULT DEPTH (one default eval per skill, 26 evals,
-    # ~10-15 min). Off-peak for the provider lane.
+    # Mondays 10:30 UTC — DEFAULT DEPTH (one default eval per skill).
+    # Off-peak for the provider lane.
     - cron: '30 10 * * 1'
-    # 1st of the month 10:30 UTC — FULL suite (all 110 included evals), sharded.
+    # 1st of the month 10:30 UTC — FULL included suite, sharded.
     # Depth policy 2026-09-29 (user directive): weekly is the cheap canary pass;
     # the full sweep runs monthly. Measured: full suite ~$1.8 and 59 min wall.
     - cron: '30 10 1 * *'
