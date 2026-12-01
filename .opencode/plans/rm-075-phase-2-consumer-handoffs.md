@@ -3,7 +3,7 @@ slug: rm-075-phase-2-consumer-handoffs
 title: Deliver five isolated Phase 2 consumer security remediation handoffs
 status: approved
 created: 2026-11-07
-revised: [2026-11-07]
+revised: [2026-11-07, 2026-12-01]
 related: [fix-consumer-security-exposure, RM-075, RM-073, RM-076]
 ---
 
@@ -27,6 +27,26 @@ The fixed framework baseline is
 RM-073 propagation controls and the 2026-11-07 dependency/follow-up fixes.
 Do not substitute floating `main`. A newer baseline requires a plan revision,
 new version evidence, and a full verification rerun.
+
+**2026-12-01 execution re-anchor (drift revision).** Execution pins the clean
+framework `main` at
+`11ed1b44fb80f30998a3cde2303d5d2eec8331a7` (`11ed1b4`) — the install manifest
+already names that SHA with `dirty=false`, and `install.sh --check` passes. The
+64251af evidence below stays as design-time history. Consumer execution bases:
+
+| Consumer | 2026-12-01 `origin/main` | Drift since design | Disposition |
+|---|---|---|---|
+| `excel-daily-monitor` | `99b26dbb827ad88e23cba2b5d7f899f8ffe01022` | `data/**` scheduled commits only | proceed (allowlist) |
+| `marvin-slack` | `533baf8f1ed878325ece50bb3ec9747fb009111f` | none | proceed |
+| `pt` | `7bf5b6fa7d9d3034b8f347a985f7c0ed5c8b2013` | wrapper resync PR #56 (`.opencode/agents*` only) | proceed |
+| `paragon-learning-network` | `a19657c49f58a04f0d569927b04c976b928b21d7` | wrapper deletion PR #64 (`.opencode/*`, `opencode.json`, `scripts/check-opencode-v2.*`) | proceed |
+
+The drift gate in each brief must still stop on any *security-relevant* path
+change beyond those listed; the listed paths are coordination metadata, not
+dependency or workflow surfaces. The framework install is performed from the
+primary checkout at `11ed1b4` (same clean SHA), not from a runtime worktree; the
+manifest contract (`commit`, `dirty=false`) is unchanged and `--check` is the
+gate.
 
 ### Common design-time evidence
 
@@ -122,8 +142,7 @@ its links are installed.
 
 ```bash
 export FW_ROOT="$HOME/repos/ai-framework"
-export FW_RUNTIME="$HOME/repos/worktrees/ai-framework/rm-075-runtime"
-export FW_SHA="64251af5540d7c1d6ab2d833cc1a92cbbe001bf6"
+export FW_SHA="11ed1b44fb80f30998a3cde2303d5d2eec8331a7"
 
 # Preserve the previous non-secret manifest for rollback.
 mkdir -p "$FW_ROOT/.scratch/consumer-security-sweep"
@@ -131,24 +150,22 @@ test -f "$HOME/.config/opencode/.ai-framework-install.json"
 cp "$HOME/.config/opencode/.ai-framework-install.json" \
   "$FW_ROOT/.scratch/consumer-security-sweep/install-manifest-before-phase2.json"
 
-if ! git -C "$FW_RUNTIME" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  git -C "$FW_ROOT" worktree add --detach "$FW_RUNTIME" "$FW_SHA"
-fi
-test "$(git -C "$FW_RUNTIME" rev-parse HEAD)" = "$FW_SHA"
-bash "$FW_RUNTIME/install.sh" --require-clean
-bash "$FW_RUNTIME/install.sh" --check
+test "$(git -C "$FW_ROOT" rev-parse HEAD)" = "$FW_SHA"
+test -z "$(git -C "$FW_ROOT" status --porcelain)"
+bash "$FW_ROOT/install.sh" --require-clean
+bash "$FW_ROOT/install.sh" --check
 python3 - <<'PY'
 import json
 p = json.load(open('/home/hierovision/.config/opencode/.ai-framework-install.json'))
-assert p['repo_path'] == '/home/hierovision/repos/worktrees/ai-framework/rm-075-runtime', p
-assert p['commit'] == '64251af5540d7c1d6ab2d833cc1a92cbbe001bf6', p
+assert p['repo_path'] == '/home/hierovision/repos/ai-framework', p
+assert p['commit'] == '11ed1b44fb80f30998a3cde2303d5d2eec8331a7', p
 assert p['dirty'] is False, p
 PY
 ```
 
-The consumer implementer only runs `bash "$FW_RUNTIME/install.sh" --check`;
+The consumer implementer only runs `bash "$FW_ROOT/install.sh" --check`;
 it never changes the global install. The coordinator runs and records these
-framework controls once at `FW_RUNTIME`:
+framework controls once at `FW_ROOT`:
 
 ```bash
 python3 scripts/test_eval_workflows.py
@@ -633,8 +650,8 @@ yarn test --run
 yarn check-contrast
 yarn build
 yarn eslint .
-"$FW_RUNTIME/.scratch/rm-075-pip-venv/bin/python" -m yamllint \
-  -c "$FW_RUNTIME/.yamllint.yaml" .github/workflows/
+"$FW_ROOT/.scratch/rm-075-pip-venv/bin/python" -m yamllint \
+  -c "$FW_ROOT/.yamllint.yaml" .github/workflows/
 ! grep -R -n -E 'uses:[[:space:]]*[^#]+@v[0-9]|version:[[:space:]]*latest' .github/workflows/
 mkdir -p .scratch
 set +e
@@ -917,7 +934,7 @@ application-level evidence.
    Verification exits 0 and prints exactly five `PASS` lines.
 
 2. **The fixed framework runtime and all propagation controls verify.** The
-   install manifest names `64251af` and `dirty=false`, and every common
+   install manifest names `11ed1b4` and `dirty=false`, and every common
    framework command exits 0. — Verifier: `install.sh --check`, the manifest
    assertion, and the common command log in the framework verification record.
    The record also links the green secret-bearing main run and a PR run with
@@ -1084,7 +1101,7 @@ files = {
     'pln': 'handoff-pln.md',
 }
 required = [
-    '64251af5540d7c1d6ab2d833cc1a92cbbe001bf6',
+    '11ed1b44fb80f30998a3cde2303d5d2eec8331a7',
     'Before', 'After', 'Verification', 'Pass criteria', 'Rollback',
     'Owner-only', 'no `audit fix --force`', 'no undated suppression',
 ]
@@ -1236,3 +1253,13 @@ secret was never exposed. The plan also cannot prove direct `pln` Supabase
 project health without an approved owner-supplied read-only check. Every such
 limit must remain visible in the closure record.
 - 2026-11-07 — Owner approved the plan with all recommended defaults (RM-075/RM-076 design pass); status `draft` → `approved`.
+- 2026-12-01 — Execution re-anchor. Framework baseline advances `64251af` →
+  `11ed1b4` (clean `main`; install manifest already records it with
+  `dirty=false`; `install.sh --check` passes). Consumer bases recorded at
+  `origin/main`: excel `99b26db` (`data/**` only), marvin `533baf8` (unchanged),
+  pt `7bf5b6f` (wrapper resync #56), paragon `a19657c` (wrapper deletion #64).
+  Both consumer drifts touch coordination files only — no dependency, workflow,
+  or secret surface — so each workstream proceeds under its drift gate. The
+  framework install runs from the primary checkout (same clean SHA) instead of a
+  runtime worktree; the manifest contract is unchanged. No AC, scope, version
+  target, or acceptance default changes.
