@@ -325,8 +325,12 @@ def _advisory(vuln, package):
     }
 
 
-def _normalize_response(response, queries):
-    """Map an OSV batch response onto one result per query, allowlisted."""
+def _normalize_response(response, queries, base_index=0):
+    """Map an OSV batch response onto one result per query, allowlisted.
+
+    ``base_index`` is the global offset of ``queries`` within the full intake,
+    so a chunked submission keeps one continuous ``query_index`` sequence.
+    """
     results = response.get("results")
     if not isinstance(results, list) or len(results) != len(queries):
         raise IntakeError(
@@ -344,10 +348,24 @@ def _normalize_response(response, queries):
             advisory = _advisory(vuln, query["package"])
             advisories[advisory["id"]] = advisory
         normalized.append({
-            "query_index": index,
+            "query_index": base_index + index,
             "advisories": [advisories[key] for key in sorted(advisories)],
         })
     return normalized
+
+
+def _query_osv(queries):
+    """Submit in OSV-sized batches and concatenate in order.
+
+    OSV rejects a batch larger than ``OSV_MAX_BATCH``; current fleets exceed
+    it, so the intake splits deterministically and keeps the global index.
+    """
+    results = []
+    for start in range(0, len(queries), OSV_MAX_BATCH):
+        chunk = queries[start:start + OSV_MAX_BATCH]
+        results.extend(
+            _normalize_response(_post_batch(chunk), chunk, base_index=start))
+    return results
 
 
 def _post_batch(queries):
@@ -454,11 +472,7 @@ def build_snapshot(audit_dir, consumers, as_of=None, osv_json=None,
             response = json.load(fh)
         results = _normalize_response(response, ordered)
     else:
-        if len(ordered) > OSV_MAX_BATCH:
-            raise IntakeError(
-                f"{len(ordered)} queries exceed the {OSV_MAX_BATCH}-query batch "
-                "limit; split the intake before adding chunking")
-        results = _normalize_response(_post_batch(ordered), ordered)
+        results = _query_osv(ordered)
 
     snapshot = {
         "schema_version": 1,
