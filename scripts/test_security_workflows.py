@@ -120,6 +120,17 @@ def test_intake_checkouts_every_active_consumer_read_only():
          "Stonegate-Software/paragon-learning-network"]), repositories
     for step in checkout_steps(doc):
         assert step["with"].get("persist-credentials") is False, step
+    # A fine-grained PAT covers one resource owner, so the org repo uses its
+    # own environment secret and the personal repos share the other.
+    tokens = {step["with"]["repository"]: step["with"].get("token")
+              for step in checkout_steps(doc)
+              if "repository" in step.get("with", {})}
+    personal = "${{ secrets.CONSUMER_SECURITY_READ_TOKEN }}"
+    org = "${{ secrets.CONSUMER_SECURITY_READ_TOKEN_ORG }}"
+    assert tokens["Stonegate-Software/paragon-learning-network"] == org
+    for repo in ("hierovision/excel-daily-monitor",
+                 "hierovision/marvin-slack", "hierovision/phasetimer"):
+        assert tokens[repo] == personal, repo
 
 
 def test_credential_is_environment_scoped_and_fails_closed():
@@ -127,20 +138,22 @@ def test_credential_is_environment_scoped_and_fails_closed():
     assert jobs["intake"]["environment"] == "consumer-security"
     for name in ("audit", "fleet"):
         assert "environment" not in jobs[name], name
-    secret = "${{ secrets.CONSUMER_SECURITY_READ_TOKEN }}"
+    personal = "${{ secrets.CONSUMER_SECURITY_READ_TOKEN }}"
+    org = "${{ secrets.CONSUMER_SECURITY_READ_TOKEN_ORG }}"
     intake_text = json.dumps(jobs["intake"])
-    audit_text = json.dumps(jobs["audit"])
-    fleet_text = json.dumps(jobs["fleet"])
-    assert secret in intake_text
-    assert secret not in audit_text and secret not in fleet_text
+    assert personal in intake_text and org in intake_text
+    for text in (json.dumps(jobs["audit"]), json.dumps(jobs["fleet"])):
+        assert personal not in text and org not in text
     fail_closed = "\n".join(
         step.get("run", "") for step in job_steps(jobs["intake"])
         if "Fail closed" in step.get("name", ""))
-    assert 'if [ -z "${CONSUMER_SECURITY_READ_TOKEN}" ]' in fail_closed
+    assert ('if [ -z "${CONSUMER_SECURITY_READ_TOKEN}" ] || '
+            '[ -z "${CONSUMER_SECURITY_READ_TOKEN_ORG}" ]') in fail_closed
     assert "exit 1" in fail_closed
     for step in job_steps(jobs["intake"]):
         if "Fail closed" in step.get("name", ""):
-            assert step["env"]["CONSUMER_SECURITY_READ_TOKEN"] == secret
+            assert step["env"]["CONSUMER_SECURITY_READ_TOKEN"] == personal
+            assert step["env"]["CONSUMER_SECURITY_READ_TOKEN_ORG"] == org
             break
     else:  # pragma: no cover
         raise AssertionError("fail-closed credential step missing")
