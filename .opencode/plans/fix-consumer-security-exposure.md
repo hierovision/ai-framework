@@ -872,3 +872,17 @@ Porkbun independence proven 2026-12-11.
 
 RM-075 closes with its proof limits intact. Phase 3 (RM-076) remains open on its
 owner-only residuals; its handoff-brief blocker is now cleared.
+
+## Phase 3 delivery (2026-12-11)
+
+RM-076 is delivered: `security.yml` ran green on its first live dispatch
+([run 48841625326](https://github.com/hierovision/ai-framework/actions/runs/48841625326))
+with intake, four active-consumer gates, and the fleet report; the
+`consumer-security` environment is main-only with two per-owner read-only
+credentials; five briefs pass the handoff checker; live posture runs pass for
+the framework and the fleet.
+
+Live execution exposed and fixed three implementation defects (OSV batch
+chunking, snapshot-only CLI, register dispositions) and opened RM-080 (trimmed
+OSV batch bodies hide dependency severity) and RM-081 (pnpm dev-scope
+mislabel). Proof limits are retained in the RM-076 detail.
