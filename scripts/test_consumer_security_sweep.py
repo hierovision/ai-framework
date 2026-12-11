@@ -97,6 +97,20 @@ def test_list_golden_output():
     assert json.loads(proc.stdout) == EXPECTED_SLUGS
 
 
+def test_snapshot_only_cli_matches_the_workflow_invocation():
+    """CI consumes an artifact snapshot without a checkout directory."""
+    out_dir = tempdir()
+    out = os.path.join(out_dir, "sweep-pt.json")
+    md = os.path.join(out_dir, "sweep-pt.md")
+    proc = subprocess.run([
+        sys.executable, os.path.join(HERE, "consumer_security_sweep.py"),
+        "--snapshot", snapshot_path(), "--controls", controls_path(),
+        "--consumer", "pt", "--out", out, "--markdown-out", md,
+    ], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
+    assert os.path.isfile(out) and os.path.isfile(md)
+
+
 def test_golden_report_matches_checked_in_expectation():
     with open(os.path.join(FIXTURES, "expected-sweep.json"),
               encoding="utf-8") as fh:
@@ -251,6 +265,7 @@ def main():
         test_list_golden_output,
         test_golden_report_matches_checked_in_expectation,
         test_two_runs_are_byte_identical,
+        test_snapshot_only_cli_matches_the_workflow_invocation,
         test_socket_guard_and_negative_control,
         test_finding_identity_is_immutable,
         test_consumer_view_is_isolated,
