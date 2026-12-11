@@ -609,7 +609,8 @@ def main(argv=None):
                         help="with --list, print a JSON array")
     parser.add_argument("--from-audit", metavar="DIR")
     parser.add_argument("--snapshot", metavar="PATH",
-                        help="override DIR/snapshot.json")
+                        help="consume an existing snapshot without an audit "
+                             "directory (DIR/snapshot.json override otherwise)")
     parser.add_argument("--controls", metavar="PATH",
                         help="control observations (default DIR/controls.json)")
     parser.add_argument("--consumer", metavar="SLUG",
@@ -634,10 +635,13 @@ def main(argv=None):
                 for slug in slugs:
                     print(slug)
             return 0
-        if not args.from_audit:
-            parser.error("--from-audit is required unless --list is used")
+        if not args.from_audit and not args.snapshot:
+            parser.error(
+                "--from-audit or --snapshot is required unless --list is used")
+        audit_dir = args.from_audit or os.path.dirname(
+            os.path.abspath(args.snapshot))
         report = build_report(
-            args.from_audit,
+            audit_dir,
             consumers,
             consumer=args.consumer,
             controls_path=args.controls,
