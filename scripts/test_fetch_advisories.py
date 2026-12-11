@@ -242,6 +242,25 @@ def test_snapshot_provenance_and_correlation():
         shutil.rmtree(temp, ignore_errors=True)
 
 
+def test_large_intake_splits_into_batches():
+    """The real fleet exceeds OSV's 1000-query batch limit."""
+    queries = [{"query_index": i, "package": f"pkg-{i}",
+                "query": {"package": {"ecosystem": "npm", "name": f"pkg-{i}"},
+                          "version": "1.0.0"}}
+               for i in range(2500)]
+    calls = []
+
+    def fake_post(chunk):
+        calls.append(len(chunk))
+        return {"results": [{"vulns": []} for _ in chunk]}
+
+    with mock.patch.object(fetch, "_post_batch", fake_post):
+        results = fetch._query_osv(queries)
+    assert calls == [1000, 1000, 500], calls
+    assert [row["query_index"] for row in results] == list(range(2500))
+    assert all(row["advisories"] == [] for row in results)
+
+
 def test_osv_fixture_normalizes_allowlisted_fields():
     with open(os.path.join(FIXTURES, "osv-response.json"),
               encoding="utf-8") as fh:
@@ -413,6 +432,7 @@ def main():
     tests = [
         test_three_lockfile_formats_and_scopes,
         test_snapshot_provenance_and_correlation,
+        test_large_intake_splits_into_batches,
         test_osv_fixture_normalizes_allowlisted_fields,
         test_socket_guard_and_negative_control,
         test_cli_writes_only_the_explicit_output,
