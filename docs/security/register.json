@@ -1,5 +1,5 @@
 {
-  "as_of": "2026-11-07",
+  "as_of": "2026-12-11",
   "findings": [
     {
       "advisory_id": null,
@@ -16,6 +16,20 @@
       "sweep_id": "19a265f88ccd1dd7c16675a0ccc51805b6bc94f39bd0bc34e66c63210a8b8755"
     },
     {
+      "advisory_id": "GHSA-g3hv-75wg-m249",
+      "control_id": null,
+      "date": "2026-12-11",
+      "disposition": "accepted",
+      "note": "Development-only minimatch path (ESLint/test tooling); clearing needs a major override. Advisory is medium; the sweep records the OSV batch severity as unknown. Accepted 2026-12-11, review 2027-01-25. The sweep reports scope runtime (pnpm dev-flag parsing defect); the path is development-only.",
+      "origin": "consumer-local",
+      "owner": "hierovision",
+      "repo": "paragon-learning-network",
+      "review_on": "2027-01-25",
+      "scope": "runtime",
+      "severity": "unknown",
+      "sweep_id": "1adfd13be192244f4d4f64329a75eb07a2dec40296dc71256d66421c3b567687"
+    },
+    {
       "advisory_id": null,
       "control_id": "consumer-local/posture/secret-scanning-push-protection",
       "date": "2026-11-07",
@@ -28,6 +42,20 @@
       "scope": "runtime",
       "severity": "high",
       "sweep_id": "297de6f3b70f0acf8ecb5520b77ba1de0416a6a804bef5b1c2170687492025da"
+    },
+    {
+      "advisory_id": "GHSA-c6wh-w8c3-cv3g",
+      "control_id": null,
+      "date": "2026-12-11",
+      "disposition": "accepted",
+      "note": "Development-only glob paths (workbox ^11, js-beautify ^13, legacy 7); patched 14.0.6 only. Advisory is medium; sweep severity unknown. Accepted 2026-12-11, review 2027-01-25.",
+      "origin": "consumer-local",
+      "owner": "hierovision",
+      "repo": "pt",
+      "review_on": "2027-01-25",
+      "scope": "dev",
+      "severity": "unknown",
+      "sweep_id": "33581f1093c27bfc297402516ba10935198e01a4eab72fcb011060b57a72c108"
     },
     {
       "advisory_id": null,
@@ -58,6 +86,90 @@
       "sweep_id": "3af97a1d3f36b49eb418ba3bcec750a35b506056ab99f972e34b23dd82a651ff"
     },
     {
+      "advisory_id": "GHSA-g3hv-75wg-m249",
+      "control_id": null,
+      "date": "2026-12-11",
+      "disposition": "accepted",
+      "note": "Development-only minimatch path (ESLint/test tooling); clearing needs a major override. Advisory is medium; the sweep records the OSV batch severity as unknown. Accepted 2026-12-11, review 2027-01-25.",
+      "origin": "consumer-local",
+      "owner": "hierovision",
+      "repo": "pt",
+      "review_on": "2027-01-25",
+      "scope": "dev",
+      "severity": "unknown",
+      "sweep_id": "408dfe15095171ecfbf2e09bf01030ace1512853854112aafe25a26817048ab7"
+    },
+    {
+      "advisory_id": "GHSA-c6wh-w8c3-cv3g",
+      "control_id": null,
+      "date": "2026-12-11",
+      "disposition": "accepted",
+      "note": "Development-only glob paths (workbox ^11, js-beautify ^13, legacy 7); patched 14.0.6 only. Advisory is medium; sweep severity unknown. Accepted 2026-12-11, review 2027-01-25.",
+      "origin": "consumer-local",
+      "owner": "hierovision",
+      "repo": "pt",
+      "review_on": "2027-01-25",
+      "scope": "dev",
+      "severity": "unknown",
+      "sweep_id": "4931e65c394b4da4c38ba6449351837174943fb2140073eb5366e1f76cc7f47c"
+    },
+    {
+      "advisory_id": "GHSA-3g3m-2fjr-6pw4",
+      "control_id": null,
+      "date": "2026-12-11",
+      "disposition": "accepted",
+      "note": "Development-only glob path under workbox-build ^11; major override deferred. Advisory is medium; sweep severity unknown. Accepted 2026-12-11, review 2027-01-25.",
+      "origin": "consumer-local",
+      "owner": "hierovision",
+      "repo": "pt",
+      "review_on": "2027-01-25",
+      "scope": "dev",
+      "severity": "unknown",
+      "sweep_id": "61178159cbc9115d856225bd68fe9696b0192a306cfc3dac3edb266c6f51f450"
+    },
+    {
+      "advisory_id": "GHSA-c859-jr93-m5j4",
+      "control_id": null,
+      "date": "2026-12-11",
+      "disposition": "accepted",
+      "note": "Development-only minimatch path, patched 11.0.8; major override deferred. Advisory is medium; sweep severity unknown. Accepted 2026-12-11, review 2027-01-25. The sweep reports scope runtime (pnpm dev-flag parsing defect); the path is development-only.",
+      "origin": "consumer-local",
+      "owner": "hierovision",
+      "repo": "paragon-learning-network",
+      "review_on": "2027-01-25",
+      "scope": "runtime",
+      "severity": "unknown",
+      "sweep_id": "623fafd36f1b312dc4a1bef6351588360bb991891bdca8070701deb9740b7695"
+    },
+    {
+      "advisory_id": "GHSA-3v2p-hm54-8qcq",
+      "control_id": null,
+      "date": "2026-12-11",
+      "disposition": "accepted",
+      "note": "Production telemetry via applicationinsights 3.17.0 -> @azure/monitor-opentelemetry 1.21.0; no Azure release on 0.222. Advisory is medium; sweep severity unknown. Accepted 2026-12-11, review 2027-01-25.",
+      "origin": "consumer-local",
+      "owner": "hierovision",
+      "repo": "paragon-learning-network",
+      "review_on": "2027-01-25",
+      "scope": "runtime",
+      "severity": "unknown",
+      "sweep_id": "804ac17378ff12b586411eac2bf2e0ef98e3a790ad6abace57cb62b072653dc3"
+    },
+    {
+      "advisory_id": "GHSA-c6wh-w8c3-cv3g",
+      "control_id": null,
+      "date": "2026-12-11",
+      "disposition": "accepted",
+      "note": "Development-only glob paths (workbox ^11, js-beautify ^13, legacy 7); patched 14.0.6 only. Advisory is medium; sweep severity unknown. Accepted 2026-12-11, review 2027-01-25.",
+      "origin": "consumer-local",
+      "owner": "hierovision",
+      "repo": "pt",
+      "review_on": "2027-01-25",
+      "scope": "dev",
+      "severity": "unknown",
+      "sweep_id": "86b4e509048788c0a0eaa84d3ed772ff05b03617025b11f5f48b2432ac63b101"
+    },
+    {
       "advisory_id": null,
       "control_id": "consumer-local/posture/secret-scanning",
       "date": "2026-11-07",
@@ -86,6 +198,20 @@
       "sweep_id": "a33bccd4be8d8390b997d92d153574785f14fc691bc1c996a41d20a3a8355a98"
     },
     {
+      "advisory_id": "GHSA-qxr8-q827-836c",
+      "control_id": null,
+      "date": "2026-12-11",
+      "disposition": "accepted",
+      "note": "Development-only glob path under js-beautify ^13; no release on glob 14. Advisory is medium; sweep severity unknown. Accepted 2026-12-11, review 2027-01-25.",
+      "origin": "consumer-local",
+      "owner": "hierovision",
+      "repo": "pt",
+      "review_on": "2027-01-25",
+      "scope": "dev",
+      "severity": "unknown",
+      "sweep_id": "c983b24ed280dacffd53ddcc4d674e1f4cec821e80fa4ff7a14b23b4b1a48eb9"
+    },
+    {
       "advisory_id": null,
       "control_id": "consumer-local/posture/secret-scanning-push-protection",
       "date": "2026-11-07",
@@ -100,6 +226,20 @@
       "sweep_id": "d9e2a3708d5c038f48080496654dff64f25407c6664d9d7917bc5f6f01703b91"
     },
     {
+      "advisory_id": "GHSA-g3hv-75wg-m249",
+      "control_id": null,
+      "date": "2026-12-11",
+      "disposition": "accepted",
+      "note": "Development-only minimatch path (ESLint/test tooling); clearing needs a major override. Advisory is medium; the sweep records the OSV batch severity as unknown. Accepted 2026-12-11, review 2027-01-25.",
+      "origin": "consumer-local",
+      "owner": "hierovision",
+      "repo": "pt",
+      "review_on": "2027-01-25",
+      "scope": "dev",
+      "severity": "unknown",
+      "sweep_id": "e2398f1d8b4b8dc18d77644085799137682f6844ea173eed76facd5fedffa26d"
+    },
+    {
       "advisory_id": null,
       "control_id": "consumer-local/pln-repo-decommissioned",
       "date": "2026-10-25",
@@ -112,6 +252,34 @@
       "scope": "runtime",
       "severity": "high",
       "sweep_id": "ef22af162bae2500cbcaf45e69b4213037f7a959bbd05b8e60ce78b536409bd5"
+    },
+    {
+      "advisory_id": "GHSA-c859-jr93-m5j4",
+      "control_id": null,
+      "date": "2026-12-11",
+      "disposition": "accepted",
+      "note": "Development-only minimatch path, patched 11.0.8; major override deferred. Advisory is medium; sweep severity unknown. Accepted 2026-12-11, review 2027-01-25.",
+      "origin": "consumer-local",
+      "owner": "hierovision",
+      "repo": "pt",
+      "review_on": "2027-01-25",
+      "scope": "dev",
+      "severity": "unknown",
+      "sweep_id": "fab92f926783dc0f8322c41e48187d88b8c676cb803f32813e1ab02fa2c45343"
+    },
+    {
+      "advisory_id": "GHSA-c859-jr93-m5j4",
+      "control_id": null,
+      "date": "2026-12-11",
+      "disposition": "accepted",
+      "note": "Development-only minimatch path, patched 11.0.8; major override deferred. Advisory is medium; sweep severity unknown. Accepted 2026-12-11, review 2027-01-25.",
+      "origin": "consumer-local",
+      "owner": "hierovision",
+      "repo": "pt",
+      "review_on": "2027-01-25",
+      "scope": "dev",
+      "severity": "unknown",
+      "sweep_id": "ff534e54c3fcd89b6067de7c784916ab50e9dc668845f58851f38b3ce7a87580"
     }
   ],
   "schema_version": 1
