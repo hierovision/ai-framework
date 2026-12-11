@@ -4,12 +4,16 @@
 #   - Runs only on `schedule` and `workflow_dispatch`. There is NO
 #     `pull_request` trigger and no provider/eval secret is referenced, so a
 #     PR cannot influence or read this workflow.
-#   - Cross-repo reads use CONSUMER_SECURITY_READ_TOKEN, an ENVIRONMENT secret
-#     on the `consumer-security` environment (main-restricted). It is never a
-#     repository-level secret: this repository is public, so a repo secret is
-#     readable by any workflow that reaches a job. The token is a 90-day
-#     fine-grained PAT restricted to the four active consumers with
-#     Contents: Read only.
+#   - Cross-repo reads use two ENVIRONMENT secrets on the `consumer-security`
+#     environment (main-restricted), never repository-level secrets: this
+#     repository is public, so a repo secret is readable by any workflow that
+#     reaches a job. A fine-grained PAT is limited to one resource owner, so
+#     the fleet needs one per owner — 90-day fine-grained PATs, Contents: Read
+#     only:
+#       CONSUMER_SECURITY_READ_TOKEN      hierovision/{excel-daily-monitor,
+#                                         marvin-slack, phasetimer}
+#       CONSUMER_SECURITY_READ_TOKEN_ORG  Stonegate-Software/
+#                                         paragon-learning-network
 #   - Intake fails closed when the credential is missing; the run never
 #     degrades to a silently partial fleet report.
 #   - Consumer content is parsed read-only. No consumer script, package
@@ -49,10 +53,11 @@ jobs:
       - name: Fail closed on a missing read credential
         env:
           CONSUMER_SECURITY_READ_TOKEN: ${{ secrets.CONSUMER_SECURITY_READ_TOKEN }}
+          CONSUMER_SECURITY_READ_TOKEN_ORG: ${{ secrets.CONSUMER_SECURITY_READ_TOKEN_ORG }}
         run: |
           set -euo pipefail
-          if [ -z "${CONSUMER_SECURITY_READ_TOKEN}" ]; then
-            echo "::error::CONSUMER_SECURITY_READ_TOKEN is not configured on the consumer-security environment"
+          if [ -z "${CONSUMER_SECURITY_READ_TOKEN}" ] || [ -z "${CONSUMER_SECURITY_READ_TOKEN_ORG}" ]; then
+            echo "::error::CONSUMER_SECURITY_READ_TOKEN and CONSUMER_SECURITY_READ_TOKEN_ORG must both be configured on the consumer-security environment"
             exit 1
           fi
 
@@ -91,7 +96,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (node24)
         with:
           repository: Stonegate-Software/paragon-learning-network
-          token: ${{ secrets.CONSUMER_SECURITY_READ_TOKEN }}
+          token: ${{ secrets.CONSUMER_SECURITY_READ_TOKEN_ORG }}
           path: .scratch/consumer-security-sweep/audit/paragon-learning-network
           persist-credentials: false
 

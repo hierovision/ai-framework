@@ -168,20 +168,28 @@ missing, invalid, or expired. An unexpired `accepted` row and a valid
 
 ## Read-only credential boundary
 
-`.github/workflows/security.yml` requires `CONSUMER_SECURITY_READ_TOKEN`:
+`.github/workflows/security.yml` requires two credentials, because a
+fine-grained PAT is limited to resources owned by one user or organization:
 
-- stored as an **environment secret** on a `main`-restricted environment
-  (`consumer-security`), never a repository-level secret — this repository is
+- `CONSUMER_SECURITY_READ_TOKEN` — the three `hierovision` consumer repos
+  (`excel-daily-monitor`, `marvin-slack`, `phasetimer`);
+- `CONSUMER_SECURITY_READ_TOKEN_ORG` — `Stonegate-Software/paragon-learning-network`.
+
+Both are:
+
+- stored as **environment secrets** on a `main`-restricted environment
+  (`consumer-security`), never repository-level secrets — this repository is
   public, and a repo secret is readable by any workflow that reaches a job;
-- a 90-day fine-grained PAT (or an equivalent read-only GitHub App) restricted
-  to the four active consumer repositories with **Contents: Read** only;
-- no admin, secret-reading, actions-write, or repository-write permission;
-- `persist-credentials: false` on every checkout;
-- the intake job fails closed when the credential is missing. The run never
-  degrades to a silently partial fleet report.
+- 90-day fine-grained PATs (or an equivalent read-only GitHub App) with
+  **Contents: Read** only;
+- free of admin, secret-reading, actions-write, or repository-write
+  permission;
+- used with `persist-credentials: false` on every checkout;
+- required by the intake job, which fails closed when either is missing. The
+  run never degrades to a silently partial fleet report.
 
-Record the credential's expiry and rotation in
-`docs/roadmap-detail/RM-076.md` when it is created.
+Record both credentials' expiry and rotation in
+`docs/roadmap-detail/RM-076.md` when they are created.
 
 ## Artifacts and retention
 
