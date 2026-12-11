@@ -851,3 +851,24 @@ python3 scripts/consumer_security_sweep.py --check --fail-on high,critical
   secret scanning (403/422 on the private free plan), paragon CodeQL (403).
   Privacy-gated: moving secret values into environment secrets and the SWA
   token split require owner-run Azure work. Phase 1 remains unimplemented.
+
+## Phase 2 execution record (2026-12-11)
+
+Phase 2 is delivered under plan `rm-075-phase-2-consumer-handoffs` (retired by
+this closure). Five briefs pass `check_security_handoffs.py`; four isolated
+consumer PRs merged and the archived `pln` repo was verified remotely:
+
+- excel [#16](https://github.com/hierovision/excel-daily-monitor/pull/16) — public failure upload removed; Playwright target superseded by upstream `1.65.1`.
+- marvin [#14](https://github.com/hierovision/marvin-slack/pull/14) — three transitive advisories fixed, hooks + systemd hardening, dated token attestation.
+- pt [#57](https://github.com/hierovision/phasetimer/pull/57) — toolchain refresh, SHA pins, verify-before-migrate, preview/production token split executed 2026-12-02; e2e 84/84.
+- paragon [#65](https://github.com/Stonegate-Software/paragon-learning-network/pull/65) — Next/AppInsights/Vitest remediation, production audit gate, two dated residuals.
+- pln — archived/Actions off/0 secrets/runs/issues; `pln-prod` retained; health `ok`.
+
+Owner decisions recorded: Excel `1.65.1` ratified; Paragon `next 16.4.6` and
+`cross-spawn 7.1.2` ratified, `1246705` dated exception; Marvin non-exposure
+attestation; PhaseTimer token split, Vuetify held at `3.10.8`, residual set
+`{1244623, 1250742, 1250818}` accepted; `pln` keys revoked 2026-11-06 with pt's
+Porkbun independence proven 2026-12-11.
+
+RM-075 closes with its proof limits intact. Phase 3 (RM-076) remains open on its
+owner-only residuals; its handoff-brief blocker is now cleared.
