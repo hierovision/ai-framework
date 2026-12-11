@@ -5,7 +5,7 @@
   "type": "module",
   "description": "V2 auto-compaction plugin at a context fraction",
   "dependencies": {
-    "@opencode/plugin": "2.4.2"
+    "@opencode/plugin": "2.5.1"
   },
   "overrides": {
     "glob": "13.0.7",
