@@ -1,8 +1,8 @@
 # Consumer exposure record — 2026-10-25
 
-> Sanitized historical summary. It reproduces only the counts, dispositions,
-> and decisions already recorded in
-> `.opencode/plans/fix-consumer-security-exposure.md`; it is **not** a
+> Sanitized historical summary and the durable home of the 2026-10-25 counts,
+> dispositions, and decisions. The owning plan was retired 2026-12-11
+> (AGENTS rule 4; its text remains in git history). This file is **not** a
 > reconstruction of raw audit output, which is not available in this
 > repository and must not be re-published.
 >
