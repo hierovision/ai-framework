@@ -1,6 +1,6 @@
 ---
 description: Consolidate, trim, and prioritize the project backlog.
-model: opencode-go/gemini-4-argon
+model: opencode-go/deepseek-v4.1-flash
 mode: all
 permissions:
   # Ordered rules — V2 evaluates the LAST matching rule.

@@ -8,11 +8,17 @@ escalation is currently live-verified**. `deepseek/deepseek-flash` is the only
 live-verified escalation fallback. These are availability outcomes, not claims
 that the underlying models are deprecated.
 
-The combined `triager` / `curator` role uses `gemini-4-argon`: independent AA
-generalist evidence plus a full mapped-skill comparison showed an
-`refining-issue-acceptance` improvement with no regression in the other two
-skills. Other defaults remain unchanged. An unchanged default is an incumbent,
-not a declaration that every role is fully settled or uniformly high quality.
+**2026-12-14 provisional cost rebind (owner directive):** the combined
+`triager` / `curator` role defaults to `deepseek-v4.1-flash`. In the 2026-12-14
+Go 5-hour window `gemini-4-argon` (13.3×/16.7×/33.3× deepseek-v4.1-flash
+input/output/cache-read prices) drew 68.6% ($5.33 of $7.77 list-price-
+equivalent) across 102 assistant turns and the Go 5-hour limit tripped at
+14:35Z. `gemini-4-argon`'s prior basis (AA Intelligence Index 51; a
+`refining-issue-acceptance` improvement on 2026-11-30) is recorded below as
+prior evidence; mapped-skill canary re-verification is pending the
+cost-aware-model-routing pass. Other defaults remain unchanged. An unchanged
+default is an incumbent, not a declaration that every role is fully settled or
+uniformly high quality.
 
 Retrieval: catalogs, docs, runtime registry, and routing probes **retrieved
 2026-11-28**. Role-specific evidence includes results through **2026-11-30**.
@@ -37,7 +43,7 @@ Update procedure — Council
 |---|---|---|---|---|
 | `planner` / `architect` | kimi-k3.1-pro (alt gemini-4-argon) | — | deepseek/deepseek-flash | Incumbent retained. Argon wins designing-architecture, securing-ci, and the routing semantic check, but `modeling-threats` remains infrastructure-incomplete and both models fail the Azure case. |
 | `implementer` | deepseek-v4.1-flash (alt kimi-k3.1-pro) | — | deepseek/deepseek-flash | Incumbent retained. Hy4 stalled in all three bounded `implementing-features` attempts; it matches on release/observability but cannot replace the incumbent. |
-| `triager` / `curator` | **gemini-4-argon** (alt kimi-k3.1-pro) | — | deepseek/deepseek-flash | **AA Intelligence Index 51** (independent, retrieved 2026-11-28); all three mapped-skill canaries pass. Argon improves `refining-issue-acceptance` with no regression in triaging or issue synchronization. |
+| `triager` / `curator` | **deepseek-v4.1-flash** (alt kimi-k3.1-pro) | — | deepseek/deepseek-flash | 2026-12-14 provisional cost rebind: Argon drew 68.6% ($5.33 of $7.77) of the 2026-12-14 Go 5-hour window at 13.3×/16.7×/33.3× deepseek prices and tripped the Go 429 at 14:35Z. Prior Argon basis: AA Intelligence Index 51 (2026-11-28); `refining-issue-acceptance` improvement. Canary re-verification pending. |
 | `test-writer` | deepseek-v4.1-flash (alt kimi-k3.1-pro) | — | deepseek/deepseek-flash | Incumbent retained. Hy4 passes the corrected unit-red-first case, but its e2e case remains infrastructure-incomplete; integration red-first fails on both models. |
 | `debugger` | kimi-k3.1-pro (alt gemini-4-argon) | — | deepseek/deepseek-flash | Both models pass all five debugging canaries; no demonstrated advantage. |
 | `reviewer` | mimo-v2.6-pro (alt kimi-k3.1-pro) | — | deepseek/deepseek-flash | Incumbent retained because Haiku fails `auditing-accessibility`. Mimo's other review cases are infrastructure-caveated, so the incumbent is not declared fully settled. |
