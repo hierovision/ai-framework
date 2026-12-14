@@ -105,6 +105,15 @@ text-only model cannot hold a vision seat at any benchmark number.
 **Hard exclusions sit above all scores** — an excluded ID is dropped from
 candidacy regardless of a live probe or a top benchmark result.
 
+**Cost gate.** Every proposed default records its list-price basis (input /
+output / cache-read $ per 1M, from the Go catalog) and its price multiple vs
+the cheapest live Go input price, plus the last rolling-window usage-draw
+share (`reference/model-routing.md` §Cost basis; the
+`scripts/model_cost_window.py` rolling-window report). A default above 4× the
+cheapest live Go input price needs recorded mapped-skill canary evidence and
+is not allowed for the high-turn `triager` / `curator` seat absent an owner
+ruling.
+
 ### Step 6 — Capture the evidence
 
 Assemble the pass record as the Step 7 presentation itself — table,
@@ -123,7 +132,8 @@ Present three things:
   and independence status;
 - a **Questionable / Uncertain** section — mandatory, never omitted:
   vendor-only scores, unbenched new models, catalog-vs-binding
-  mismatches, reliability caveats, cost-tier changes, and any proposed
+  mismatches, reliability caveats, price-tier changes (e.g. a discount
+  expiry or repricing — say what would resolve them) and any proposed
   structural change (e.g. a new role row). Each entry says what would
   resolve it.
 
