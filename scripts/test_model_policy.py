@@ -34,12 +34,13 @@ import urllib.error
 HERE = os.path.dirname(os.path.realpath(__file__))
 REPO = os.path.dirname(HERE)
 
-# --- the policy: approved bindings, 2026-11-30 routing pass ----------------
+# --- the policy: approved bindings, 2026-11-30 pass + 2026-12-14 curator
+# provisional cost rebind (deepseek-v4.1-flash) -----------------------------
 
 EXPECTED_AGENT_BINDINGS = {
     "architect": "opencode-go/kimi-k3.1-pro",
     "planner": "opencode-go/kimi-k3.1-pro",
-    "curator": "opencode-go/gemini-4-argon",
+    "curator": "opencode-go/deepseek-v4.1-flash",
     "implementer": "opencode-go/deepseek-v4.1-flash",
     "test-writer": "opencode-go/deepseek-v4.1-flash",
     "debugger": "opencode-go/kimi-k3.1-pro",
