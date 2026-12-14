@@ -8,15 +8,16 @@ escalation is currently live-verified**. `deepseek/deepseek-flash` is the only
 live-verified escalation fallback. These are availability outcomes, not claims
 that the underlying models are deprecated.
 
-**2026-12-14 provisional cost rebind (owner directive):** the combined
-`triager` / `curator` role defaults to `deepseek-v4.1-flash`. In the 2026-12-14
-Go 5-hour window `gemini-4-argon` (13.3×/16.7×/33.3× deepseek-v4.1-flash
-input/output/cache-read prices) drew 68.6% ($5.33 of $7.77 list-price-
-equivalent) across 102 assistant turns and the Go 5-hour limit tripped at
-14:35Z. `gemini-4-argon`'s prior basis (AA Intelligence Index 51; a
-`refining-issue-acceptance` improvement on 2026-11-30) is recorded below as
-prior evidence; mapped-skill canary re-verification is pending the
-cost-aware-model-routing pass. Other defaults remain unchanged. An unchanged
+**2026-12-14 cost rebind (owner directive; cost-aware-model-routing pass):**
+the combined `triager` / `curator` role defaults to `deepseek-v4.1-flash`.
+In the 2026-12-14 Go 5-hour window `gemini-4-argon` (13.3×/16.7×/33.3×
+deepseek-v4.1-flash input/output/cache-read prices) drew 68.6% ($5.33 of
+$7.77 list-price-equivalent) across 102 assistant turns and the Go 5-hour
+limit tripped at 14:35Z. The three mapped-skill canaries re-verified
+2026-12-14: 9/9 PASS on all three models (no regression); the cheapest
+candidate wins. `gemini-4-argon`'s prior basis (AA Intelligence Index 51; a
+`refining-issue-acceptance` improvement on 2026-11-30) stays recorded as an
+alternative with its cost note. Other defaults remain unchanged. An unchanged
 default is an incumbent, not a declaration that every role is fully settled or
 uniformly high quality.
 
@@ -33,9 +34,9 @@ this file is the single place model IDs appear.
 
 ## Contents
 
-Core routing table — Skill coverage — Benchmark evidence principles — Hard
-exclusions — Free opt-in — Provider notes — Vision capability strategy —
-Update procedure — Council
+Core routing table — Cost basis — Skill coverage — Benchmark evidence
+principles — Hard exclusions — Free opt-in — Provider notes — Vision
+capability strategy — Update procedure — Council
 
 ## Core routing table
 
@@ -43,7 +44,7 @@ Update procedure — Council
 |---|---|---|---|---|
 | `planner` / `architect` | kimi-k3.1-pro (alt gemini-4-argon) | — | deepseek/deepseek-flash | Incumbent retained. Argon wins designing-architecture, securing-ci, and the routing semantic check, but `modeling-threats` remains infrastructure-incomplete and both models fail the Azure case. |
 | `implementer` | deepseek-v4.1-flash (alt kimi-k3.1-pro) | — | deepseek/deepseek-flash | Incumbent retained. Hy4 stalled in all three bounded `implementing-features` attempts; it matches on release/observability but cannot replace the incumbent. |
-| `triager` / `curator` | **deepseek-v4.1-flash** (alt kimi-k3.1-pro) | — | deepseek/deepseek-flash | 2026-12-14 provisional cost rebind: Argon drew 68.6% ($5.33 of $7.77) of the 2026-12-14 Go 5-hour window at 13.3×/16.7×/33.3× deepseek prices and tripped the Go 429 at 14:35Z. Prior Argon basis: AA Intelligence Index 51 (2026-11-28); `refining-issue-acceptance` improvement. Canary re-verification pending. |
+| `triager` / `curator` | **deepseek-v4.1-flash** (alt kimi-k3.1-pro, gemini-4-argon) | — | deepseek/deepseek-flash | 2026-12-14 cost rebind: mapped-skill canaries 9/9 PASS on all three models (no regression); cheapest candidate wins. Argon drew 68.6% ($5.33 of $7.77) of the 2026-12-14 Go 5-hour window at 13.3×/16.7×/33.3× deepseek prices and tripped the Go 429 at 14:35Z. Alternative retained with cost note. Prior Argon basis: AA Intelligence Index 51 (2026-11-28). |
 | `test-writer` | deepseek-v4.1-flash (alt kimi-k3.1-pro) | — | deepseek/deepseek-flash | Incumbent retained. Hy4 passes the corrected unit-red-first case, but its e2e case remains infrastructure-incomplete; integration red-first fails on both models. |
 | `debugger` | kimi-k3.1-pro (alt gemini-4-argon) | — | deepseek/deepseek-flash | Both models pass all five debugging canaries; no demonstrated advantage. |
 | `reviewer` | mimo-v2.6-pro (alt kimi-k3.1-pro) | — | deepseek/deepseek-flash | Incumbent retained because Haiku fails `auditing-accessibility`. Mimo's other review cases are infrastructure-caveated, so the incumbent is not declared fully settled. |
@@ -52,6 +53,77 @@ Update procedure — Council
 | `vision-critic-fast` | minimax-m3 (alt gemini-4-argon) | — | deepseek/deepseek-flash | Native image input; M3 and Argon both pass capture/correction canaries. M3's 0.88s routing probe favors iteration latency. |
 | `vision-critic-final` | deepseek-v4.1-flash (alt kimi-k3.1-pro, gemini-4-argon) | — | deepseek/deepseek-flash | Both DeepSeek and Argon pass runtime UI validation. Argon's independent MMMU-Pro 88% does not establish a local UI-sign-off advantage over the validated DeepSeek seat. |
 | `council-member` | qwen3.8-flash + gpt-5.6-luna + glm-5.3-flash + deepseek-v4.1-flash + minimax-m3.1-flash + mimo-v2.6-pro | — (free cannot serve a nested subagent; see Council) | deepseek/deepseek-flash (single-model fallback only) | Six families in six seats. Qwen4 Max wins architecture and product synthesis but fails the incident case with a forbidden file write; the current chairman also fails the incident's technical-fidelity gate. No promotion. |
+
+## Cost basis (2026-12-14)
+
+Go-lane catalog prices, $ per 1M tokens (local catalog snapshot
+`~/.cache/opencode/models.json`, retrieved 2026-12-14):
+
+| Model | input | output | cache read | cache write |
+|---|---|---|---|---|
+| `gemini-4-argon` | 2.00 | 10.00 | 0.10 | — |
+| `kimi-k3.1-pro` | 2.00 | 10.00 | 0.20 | 2.00 |
+| `mimo-v2.6-pro` | 0.435 | 0.87 | 0.003625 | — |
+| `minimax-m3` | 0.30 | 1.20 | 0.06 | — |
+| `deepseek-v4.1-flash` | 0.15 | 0.60 | 0.003 | — |
+
+Price multiples vs `deepseek-v4.1-flash`: `gemini-4-argon` 13.3× input, 16.7×
+output, 33.3× cache read; `kimi-k3.1-pro` 13.3× input, 16.7× output, 66.7×
+cache read, and a 2.00 $/M cache write.
+
+**Rolling 5-hour window ending 2026-12-14 14:37Z** (`opencode.db`
+`session_message` assistant tokens; list-price equivalent = input×in +
+(output+reasoning)×out + cache-read×cache-read + cache-write×cache-write):
+
+| Model (role) | Msgs | Input | Output | Cache read | Cache write | List $ | Share |
+|---|---|---|---|---|---|---|---|
+| `gemini-4-argon` (curator) | 102 | 1,609,558 | 19,514 | 19,110,885 | 0 | $5.33 | 68.6% |
+| `kimi-k3.1-pro` (architect) | 21 | 306,085 | 13,806 | 3,695,104 | 314,368 | $2.36 | 30.4% |
+| `deepseek-v4.1-flash` (implementer) | 59 | 175,464 | 25,318 | 6,989,440 | 0 | $0.08 | 1.0% |
+| **Total** | 182 | | | | | **$7.77** | |
+
+The Go 5-hour limit tripped at 14:35:18Z (`provider.go-limit` 429,
+`retryAfterMs=3406000`, reset ≈ 15:34Z); the curator session switched to the
+direct-key lane `deepseek/deepseek-flash` at 14:38:50Z. Same-token
+counterfactual: the Argon session at `deepseek-v4.1-flash` prices = $0.31
+(17.2× cheaper); with the architect on it too the window ≈ $0.47 (16.5×
+lower).
+
+**Cost rule.** A default whose input price is above 4× the cheapest live Go
+input price needs recorded mapped-skill canary evidence and is not allowed for
+the high-turn `triager` / `curator` seat absent an owner ruling. Every routing
+pass records the price multiple and the last rolling-window usage-draw share
+for each proposed default; `scripts/model_cost_window.py` prints the rolling
+window.
+
+### Top-price seat dispositions (2026-12-14)
+
+Every role whose default input price is ≥ $2/M — all `kimi-k3.1-pro`
+(13.3× / 16.7× / 66.7× vs `deepseek-v4.1-flash` input / output / cache-read,
+2.00 $/M cache write) — carries a disposition; none is a high-turn
+orchestrator seat:
+
+- `planner`: disposition: retained on `kimi-k3.1-pro` (13.3× deepseek input; Terminal-Bench 68.2% design evidence; no independent cheaper-candidate canary pass).
+- `architect`: disposition: retained on `kimi-k3.1-pro` (13.3× deepseek input; measured 2026-12-14 window draw $2.36 / 30.4%; designing-architecture / securing-ci evidence; Terminal-Bench 68.2%).
+- `debugger`: disposition: retained on `kimi-k3.1-pro` (13.3× deepseek input; both models pass all five debugging canaries; no demonstrated cheaper-candidate advantage).
+- `skill-reviewer`: disposition: retained on `kimi-k3.1-pro` (13.3× deepseek input; both models pass `sourcing-external-skills`; no demonstrated cheaper-candidate advantage).
+
+### 2026-12-14 mapped-skill canary comparison (triager / curator)
+
+Harness: `run_behavioral_eval.py` (RM-078/RM-016/RM-079 applied), same three
+mapped skills, 9 evals per model (`--no-quarantine --no-preflight`; raw logs in
+`.scratch/cost-aware-routing/`, not committed):
+
+| Skill (evals) | gemini-4-argon | kimi-k3.1-pro | deepseek-v4.1-flash |
+|---|---|---|---|
+| `managing-github-issues` (2) | 2/2 | 2/2 | 2/2 |
+| `refining-issue-acceptance` (4) | 4/4 | 4/4 | 4/4 |
+| `triaging-requirements` (3) | 3/3 | 3/3 | 3/3 |
+| **Selected** | | | **deepseek-v4.1-flash** |
+
+No PASS→FAIL regression for any candidate; the cheapest candidate
+(`deepseek-v4.1-flash`, 13.3×/16.7×/33.3× cheaper than `gemini-4-argon`) wins
+and matches `agents/curator.md`.
 
 ## Skill coverage
 
