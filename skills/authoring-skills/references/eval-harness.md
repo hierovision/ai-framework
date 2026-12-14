@@ -127,3 +127,66 @@ the gate that excluded them and the flag that re-includes —
 `no evals selected for <skill>: N quarantined (re-include with
 --include-quarantine), ...`; the bare message is only the fallback when no
 gate accounts for the empty selection (`:1454`).
+
+## (e) Fixture roots, sanitized staging, quota checkpoints (RM-078 / RM-016 / RM-079)
+
+**Fixture root is the parent directory (RM-078).** `augment_prompt` derives
+the target repo root from the common path of the materialized fixture
+destinations' **parent directories** —
+`os.path.commonpath([os.path.dirname(rel) for rel in rels])`. A single-file
+fixture (`.../cicd-migrate/AGENTS.md`) therefore names `.../cicd-migrate`;
+the old `commonpath(rels)` named the file itself and made agents treat it as
+the repo root. Multi-file roots are unchanged (sibling files share the same
+parent). 15 single-file evals across 8 skills were fixed; no eval manifest
+(`expect`/`expected_behavior`) changed.
+
+**Sanitized per-run config staging (RM-016).** `invoke_opencode` never runs
+against the ambient config root. Each invocation stages a per-run
+`XDG_CONFIG_HOME` under its `beval-*` workdir
+(`<workdir>/.opencode-v2/config`): real (non-symlink) copies of every skill
+with `evals/`, `node_modules/`, `__pycache__/` and `.scratch/` excluded, plus
+the ambient agents, plugins and `reference/` corpora and the remaining config
+keys preserved. `permissions` is rebuilt through the V2 permission helpers
+(deny-first `external_directory` with allows only for the run workdir, the
+staged config, and the agent/plugin/reference source dirs); the ambient config
+root and its `skills/` tree are never allowed, so `evals/evals.json` answer
+keys are unreadable. Per-eval fixture materialization (`files[]` → workdir) is
+unchanged, including cited files under a source `evals/` directory. An
+unreadable/non-object ambient config raises `EvalConfigError` and fails closed
+before any opencode spawn. `OPENCODE_CONFIG_CONTENT` / `OPENCODE_CONFIG_DIR`
+are stripped from the child env.
+
+**Scope of the staging guarantee (2026-12-14 live check).** Staging removes
+the answer key from the installed/sanitized layout — the 2026-09-28 defect —
+but it is not an OS sandbox: OpenCode's `external_directory` check for
+`shell` is best-effort, and a fresh agent that searches the host filesystem
+can find the repo checkout (`sourcing-external-skills#7` did: `sed`/`ls`/
+`grep` against `<repo>/skills/sourcing-external-skills/evals/evals.json`).
+That host-checkout shell read is a dated residual; OS-level filesystem
+isolation is a follow-up.
+
+**Provider quota windows checkpoint — they are not content failures (RM-079).**
+`detect_provider_quota` reads only structured evidence: an `error` event's
+`error` object (`type="provider.go-limit"` / status 429 / `retryAfterMs`) or
+an HTTP 429 line in the server stderr; quoted prose, text events, and tool
+output never trigger it. On detection `run_eval` stops before assertions,
+retries, continuations, or quarantine: it writes one `kind=eval` record with
+`outcome="error"`, `eval_pass=None`, `detail="provider-quota: type=… status=429
+retry_after_ms=… reset_at_epoch_ms=… observed_at_epoch_ms=…"`, persists the
+turn streams, and returns `passed=None`. The suite prints `INFRA  <key>`,
+exits **3** before RM-056 fallback re-attempts, and atomically writes
+`<logs-dir>/provider-quota-resume.json` (version-1 schema: `selection` with
+eval fingerprints, `pending` keys in original order, `results` with measured
+content verdicts only, `quota` metadata).
+
+Resume: `--resume-queue PATH` validates the queue (model, logs-dir, eval
+fingerprints — a mismatch exits **2** before any model call). Before the reset
+instant it exits **3** without invoking OpenCode; after it, it runs only the
+pending cases in fresh isolated sessions and merges pre/post verdicts without
+duplicates (one final content verdict per eval key). If the checkpoint has no
+reset instant, `--quota-reset-at <RFC3339>` is required — the runner never
+guesses or sleeps. A completed queue is idempotent.
+
+**Opt-in all-turn stream persistence.** `BEVAL_PERSIST_ALL_STREAMS=1`
+persists every turn's stream for green evals too (default stays
+failure-only); used by the RM-016 live independence audit.

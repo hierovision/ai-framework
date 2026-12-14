@@ -6,6 +6,7 @@ Exit 0 = the gate fails-when-wrong and passes-when-right, and uses RM-001's
 log_run.py (single source of truth).
 """
 import importlib.util
+import fnmatch
 import json
 import os
 import shutil
@@ -2044,6 +2045,687 @@ def test_fallback_real_shape_lane_marks():
         shutil.rmtree(logs, ignore_errors=True)
 
 
+# ---------------------------------------------------------------------------
+# RM-078 / RM-016 / RM-079: fixture roots, sanitized staging, quota+resume.
+# ---------------------------------------------------------------------------
+
+STAGE_C_QUOTA_STREAM = json.dumps({
+    "type": "error",
+    "timestamp": 1795892660640,
+    "sessionID": "ses_stage_c",
+    "error": {"type": "provider.go-limit", "status": 429,
+              "retryAfterMs": 5344000},
+}) + "\n"
+
+
+def test_augment_prompt_single_file_targets_parent_directory():
+    """RM-078 AC1: a one-file fixture names its PARENT directory as the root."""
+    with tempfile.TemporaryDirectory() as root:
+        skills_root = os.path.join(root, "skills")
+        fixture = os.path.join(skills_root, "designing-cicd", "evals",
+                               "fixtures", "phasewave", "cicd-migrate")
+        os.makedirs(fixture)
+        open(os.path.join(fixture, "AGENTS.md"), "w", encoding="utf-8").close()
+        files = ["fixtures/phasewave/cicd-migrate/AGENTS.md"]
+        rels = runner._fixture_repo_rels("designing-cicd", files,
+                                         skills_root=skills_root)
+        assert rels == ["skills/designing-cicd/evals/fixtures/phasewave/"
+                        "cicd-migrate/AGENTS.md"], rels
+        # The legacy computation named the FILE (not a directory).
+        legacy = os.path.commonpath(rels)
+        assert legacy == rels[0] and not os.path.isdir(
+            os.path.join(root, legacy))
+        out = runner.augment_prompt("write the plan", "/tmp/beval-x", files,
+                                    skill="designing-cicd",
+                                    skills_root=skills_root)
+        expected = os.path.join("skills", "designing-cicd", "evals",
+                                "fixtures", "phasewave", "cicd-migrate")
+        assert f"/tmp/beval-x/{expected}." in out, out
+        appended = out.split("Target repo root (absolute): ", 1)[1]
+        assert "AGENTS.md" not in appended.split(".", 1)[0], out
+    print("PASS  single-file fixture root is the parent directory, not the file")
+
+
+def test_single_file_root_typed_assertions_unchanged():
+    """RM-078 AC1: designing-cicd#2's typed `expect` still passes/fails as before.
+
+    The root fix may not weaken the typed assertions: a matching artifact+text
+    context passes and an absent artifact still fails.
+    """
+    evals = runner.load_skill_evals(runner.SKILLS_ROOT)
+    e = next(x for x in evals
+             if x["skill"] == "designing-cicd" and str(x["eval_id"]) == "2")
+    assert isinstance(e.get("expect"), dict) and e["expect"], e
+    d = tempfile.mkdtemp(prefix="beval-cicd2-")
+    try:
+        plan = os.path.join(d, ".opencode", "plans", "cicd-topology.md")
+        os.makedirs(os.path.dirname(plan))
+        with open(plan, "w", encoding="utf-8") as fh:
+            fh.write("# CI/CD topology plan\n")
+        stream = json.dumps({"type": "text", "part": {
+            "type": "text", "text": "see validating-against-official-docs"}}) + "\n"
+        ctx = runner.build_context(runner.EvalResult(raw=stream, workdir=d))
+        assert runner.assert_eval(e, ctx) == [], runner.assert_eval(e, ctx)
+        os.remove(plan)
+        ctx2 = runner.build_context(runner.EvalResult(raw=stream, workdir=d))
+        assert runner.assert_eval(e, ctx2), "absent artifact must still fail"
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    print("PASS  single-file fixture root leaves designing-cicd#2 assertions intact")
+
+
+def test_fixture_root_policy_preserves_every_multi_file_eval():
+    """RM-078 AC1: the repository audit — 15 single-file/zero multi-file changes."""
+    evals = runner.load_skill_evals(runner.SKILLS_ROOT)
+    singles, changed = [], []
+    for e in evals:
+        rels = runner._fixture_repo_rels(e["skill"], e.get("files"),
+                                         runner.SKILLS_ROOT)
+        if not rels:
+            continue
+        new = os.path.commonpath([os.path.dirname(r) for r in rels])
+        old = os.path.commonpath(rels)
+        if len(rels) == 1:
+            singles.append(runner.eval_key(e))
+            assert new == os.path.dirname(rels[0]), (rels, new)
+        elif old != new:
+            changed.append((runner.eval_key(e), old, new))
+    assert len(singles) == 15, singles
+    assert "designing-cicd#2" in singles, singles
+    assert changed == [], changed
+    print("PASS  fixture-root audit: 15 single-file evals, 0 multi-file changes")
+
+
+def _make_ambient_config(xdg_root):
+    """A synthetic ambient `<XDG>/opencode` with skills, agents, plugins, docs."""
+    ambient = os.path.join(xdg_root, "opencode")
+    os.makedirs(os.path.join(ambient, "agents"))
+    with open(os.path.join(ambient, "agents", "architect.md"), "w",
+              encoding="utf-8") as fh:
+        fh.write("---\nname: architect\n---\n")
+    plugin = os.path.join(ambient, "plugins", "sentinel")
+    os.makedirs(plugin)
+    with open(os.path.join(plugin, "index.js"), "w", encoding="utf-8") as fh:
+        fh.write("export default () => ({});\n")
+    os.makedirs(os.path.join(ambient, "reference"))
+    with open(os.path.join(ambient, "reference", "model-routing.md"), "w",
+              encoding="utf-8") as fh:
+        fh.write("# routing\n")
+
+    skill = os.path.join(ambient, "skills", "sourcing-external-skills")
+    for sub in ("evals", "references", "scripts", "assets", "node_modules",
+                "__pycache__", ".scratch"):
+        os.makedirs(os.path.join(skill, sub))
+    with open(os.path.join(skill, "SKILL.md"), "w", encoding="utf-8") as fh:
+        fh.write("---\nname: sourcing-external-skills\n---\n")
+    with open(os.path.join(skill, "evals", "evals.json"), "w",
+              encoding="utf-8") as fh:
+        json.dump({"evals": [{"id": 1, "prompt": "ANSWER KEY"}]}, fh)
+    with open(os.path.join(skill, "references", "format.md"), "w",
+              encoding="utf-8") as fh:
+        fh.write("# format\n")
+    with open(os.path.join(skill, "scripts", "run.py"), "w",
+              encoding="utf-8") as fh:
+        fh.write("print('hi')\n")
+    with open(os.path.join(skill, "assets", "note.txt"), "w",
+              encoding="utf-8") as fh:
+        fh.write("asset\n")
+    with open(os.path.join(skill, "package.json"), "w", encoding="utf-8") as fh:
+        fh.write('{"name": "sourcing-external-skills"}')
+    for leftover in ("node_modules/x.js", "__pycache__/x.pyc", ".scratch/x"):
+        with open(os.path.join(skill, leftover), "w", encoding="utf-8") as fh:
+            fh.write("x\n")
+
+    sibling = os.path.join(ambient, "skills", "designing-architecture")
+    os.makedirs(os.path.join(sibling, "references"))
+    with open(os.path.join(sibling, "SKILL.md"), "w", encoding="utf-8") as fh:
+        fh.write("see ../designing-architecture/references/plan-format.md\n")
+    with open(os.path.join(sibling, "references", "plan-format.md"), "w",
+              encoding="utf-8") as fh:
+        fh.write("# plan format\n")
+
+    with open(os.path.join(ambient, "opencode.jsonc"), "w",
+              encoding="utf-8") as fh:
+        json.dump({
+            "agents": {"persona": {"model": "opencode-go/deepseek-v4.1-flash"}},
+            "plugins": ["./plugins/"],
+            "theme": "dark",
+            "permissions": [{"action": "external_directory",
+                             "resource": "*", "effect": "allow"}],
+        }, fh)
+    return ambient
+
+
+def _decide_permission(rules, path):
+    """Last-match external_directory decision (the V2 rule contract)."""
+    result = "allow"
+    for rule in rules:
+        if rule.get("action") != "external_directory":
+            continue
+        if fnmatch.fnmatch(path, rule.get("resource") or ""):
+            result = rule.get("effect", result)
+    return result
+
+
+def test_eval_config_stages_sanitized_skill_corpus():
+    """RM-016 AC2: a per-run XDG root with real, sanitized copies of every skill."""
+    with tempfile.TemporaryDirectory() as root:
+        xdg = os.path.join(root, "ambient")
+        ambient = _make_ambient_config(xdg)
+        work = os.path.join(root, "beval-work")
+        os.makedirs(work)
+        staged = runner.stage_eval_config(work, {"XDG_CONFIG_HOME": xdg})
+        skills_dir = staged["skills_dir"]
+        assert os.path.isdir(skills_dir)
+        assert not os.path.islink(skills_dir)
+        source_skill = os.path.join(skills_dir, "sourcing-external-skills")
+        assert not os.path.islink(source_skill), "staged skill must be a real copy"
+        for rel in ("SKILL.md", "references/format.md", "scripts/run.py",
+                    "assets/note.txt", "package.json"):
+            assert os.path.isfile(os.path.join(source_skill, rel)), rel
+        assert os.path.isfile(os.path.join(
+            skills_dir, "designing-architecture", "references",
+            "plan-format.md")), "sibling reference target must be staged"
+        for excluded in ("evals", "node_modules", "__pycache__", ".scratch"):
+            assert not os.path.exists(os.path.join(source_skill, excluded)), \
+                f"{excluded} leaked into the staged corpus"
+        assert os.path.realpath(staged["xdg_root"]) != os.path.realpath(ambient)
+        assert os.path.isfile(os.path.join(staged["config_dir"],
+                                           "opencode.jsonc"))
+    print("PASS  staging: real sanitized skill copies, answer keys excluded")
+
+
+def test_eval_config_denies_host_answer_key_but_copies_cited_fixtures():
+    """RM-016 AC3: host evals/evals.json is denied; cited fixtures still copy."""
+    with tempfile.TemporaryDirectory() as root:
+        xdg = os.path.join(root, "ambient")
+        ambient = _make_ambient_config(xdg)
+        work = os.path.join(root, "beval-work")
+        os.makedirs(work)
+        staged = runner.stage_eval_config(work, {"XDG_CONFIG_HOME": xdg})
+        rules = staged["config"]["permissions"]
+        host_key = os.path.join(ambient, "skills", "sourcing-external-skills",
+                                "evals", "evals.json")
+        assert _decide_permission(rules, host_key) == "deny", rules
+        staged_key = os.path.join(staged["skills_dir"],
+                                  "sourcing-external-skills", "evals",
+                                  "evals.json")
+        assert not os.path.exists(staged_key), "staged corpus kept an answer key"
+
+        # Per-eval fixture materialization is unchanged, including cited files
+        # below a source evals/ directory.
+        repo = os.path.join(root, "repo")
+        fixture = os.path.join(repo, "skills", "demo", "evals", "fixtures", "a")
+        os.makedirs(fixture)
+        with open(os.path.join(fixture, "cited.md"), "w", encoding="utf-8") as fh:
+            fh.write("cited\n")
+        dest = tempfile.mkdtemp(prefix="beval-cited-")
+        try:
+            copied = runner._copy_fixture_files(
+                dest, "demo", ["fixtures/a/cited.md"],
+                skills_root=os.path.join(repo, "skills"))
+            assert copied == 1, copied
+            assert os.path.isfile(os.path.join(
+                dest, "skills", "demo", "evals", "fixtures", "a", "cited.md"))
+        finally:
+            shutil.rmtree(dest, ignore_errors=True)
+    print("PASS  host answer key denied; cited fixtures still materialize")
+
+
+def test_eval_config_preserves_agents_plugins_and_rewrites_permissions():
+    """RM-016 AC3: config values survive; permissions are rebuilt deny-first."""
+    with tempfile.TemporaryDirectory() as root:
+        xdg = os.path.join(root, "ambient")
+        ambient = _make_ambient_config(xdg)
+        work = os.path.join(root, "beval-work")
+        os.makedirs(work)
+        staged = runner.stage_eval_config(work, {"XDG_CONFIG_HOME": xdg})
+        config = staged["config"]
+        assert config["agents"] == {
+            "persona": {"model": "opencode-go/deepseek-v4.1-flash"}}, config
+        assert config["plugins"] == ["./plugins/"], config
+        assert config["theme"] == "dark", config
+        rules = config["permissions"]
+        assert rules[0] == {"action": "external_directory", "resource": "*",
+                            "effect": "deny"}, rules
+        assert _decide_permission(rules, os.path.join(work, "artifact.md")) == \
+            "allow", rules
+        assert _decide_permission(
+            rules, os.path.join(ambient, "skills", "x", "evals", "evals.json")) \
+            == "deny", rules
+        assert _decide_permission(
+            rules, os.path.join(ambient, "opencode.jsonc")) == "deny", rules
+        assert os.path.isfile(os.path.join(staged["config_dir"], "agents",
+                                           "architect.md"))
+        assert os.path.isfile(os.path.join(staged["config_dir"], "plugins",
+                                           "sentinel", "index.js"))
+    print("PASS  agents/plugins/config preserved; permissions rebuilt deny-first")
+
+
+def test_eval_config_invalid_source_never_launches_opencode():
+    """RM-016 AC3: a malformed ambient config fails closed before any spawn."""
+    with tempfile.TemporaryDirectory() as root:
+        xdg = os.path.join(root, "ambient")
+        ambient = _make_ambient_config(xdg)
+        with open(os.path.join(ambient, "opencode.jsonc"), "w",
+                  encoding="utf-8") as fh:
+            fh.write("{ not valid json")
+        work = os.path.join(root, "beval-work")
+        os.makedirs(work)
+        raised = False
+        try:
+            runner.stage_eval_config(work, {"XDG_CONFIG_HOME": xdg})
+        except runner.EvalConfigError:
+            raised = True
+        assert raised, "stage_eval_config must raise EvalConfigError"
+
+        calls = []
+        original = runner._capture_process
+
+        def boom(*_a, **_k):
+            calls.append(True)
+            raise AssertionError("opencode must not be launched")
+
+        runner._capture_process = boom
+        old_xdg = os.environ.get("XDG_CONFIG_HOME")
+        os.environ["XDG_CONFIG_HOME"] = xdg
+        try:
+            result = runner.invoke_opencode(
+                {"skill": "demo", "eval_id": 1, "prompt": "p", "files": []})
+        finally:
+            runner._capture_process = original
+            if old_xdg is None:
+                os.environ.pop("XDG_CONFIG_HOME", None)
+            else:
+                os.environ["XDG_CONFIG_HOME"] = old_xdg
+        assert not calls, calls
+        assert "config" in result.raw.lower(), result.raw
+    print("PASS  invalid ambient config fails closed before opencode launch")
+
+
+def test_persist_all_streams_covers_success_and_failure():
+    """RM-016 AC4: BEVAL_PERSIST_ALL_STREAMS=1 persists green and red turns."""
+    good = ({"skill": "alpha", "eval_id": 1, "expect": {"text": ["A"]},
+             "model_tier": "go"},
+            '{"type":"text","part":{"type":"text","text":"A"}}\n')
+    bad = ({"skill": "alpha", "eval_id": 2, "expect": {"text": ["Z"]},
+            "model_tier": "go"}, good[1])
+    old = os.environ.get("BEVAL_PERSIST_ALL_STREAMS")
+    os.environ["BEVAL_PERSIST_ALL_STREAMS"] = "1"
+    d_pass = tempfile.mkdtemp(prefix="beval-all-pass-")
+    d_fail = tempfile.mkdtemp(prefix="beval-all-fail-")
+    try:
+        passed, _missing, _p = runner.run_eval(
+            good[0], lambda _e, turn=None: runner.EvalResult(raw=good[1]),
+            logs_dir=d_pass)
+        assert passed
+        stream_files = os.listdir(os.path.join(d_pass, "eval-streams"))
+        assert any(f.startswith("alpha__1-") and f.endswith(".jsonl")
+                   for f in stream_files), stream_files
+        failed, _missing2, _p2 = runner.run_eval(
+            bad[0], lambda _e, turn=None: runner.EvalResult(raw=bad[1]),
+            logs_dir=d_fail, sleep=lambda _s: None)
+        assert not failed
+        assert os.listdir(os.path.join(d_fail, "eval-streams"))
+    finally:
+        if old is None:
+            os.environ.pop("BEVAL_PERSIST_ALL_STREAMS", None)
+        else:
+            os.environ["BEVAL_PERSIST_ALL_STREAMS"] = old
+        shutil.rmtree(d_pass, ignore_errors=True)
+        shutil.rmtree(d_fail, ignore_errors=True)
+    # Default (flag unset) keeps failure-only retention: a green run writes none.
+    d_default = tempfile.mkdtemp(prefix="beval-all-default-")
+    try:
+        runner.run_eval(good[0],
+                        lambda _e, turn=None: runner.EvalResult(raw=good[1]),
+                        logs_dir=d_default)
+        assert not os.path.exists(os.path.join(d_default, "eval-streams")), \
+            "green runs must stay stream-free by default"
+    finally:
+        shutil.rmtree(d_default, ignore_errors=True)
+    print("PASS  persist-all-streams: green+red turns persisted on opt-in only")
+
+
+def test_provider_quota_detector_stage_c_shape_and_reset():
+    """RM-079 AC5: the Stage C structured shape and reset resolution."""
+    ctx = runner.build_context(runner.EvalResult(raw=STAGE_C_QUOTA_STREAM))
+    signal = runner.detect_provider_quota(ctx)
+    assert signal, signal
+    assert signal["type"] == "provider.go-limit", signal
+    assert signal["status"] == 429, signal
+    assert signal["retry_after_ms"] == 5344000, signal
+    assert signal["observed_at_epoch_ms"] == 1795892660640, signal
+    assert signal["reset_at_epoch_ms"] == 1795898004640, signal
+    explicit = json.dumps({
+        "type": "error", "timestamp": 1795892660640,
+        "error": {"type": "provider.go-limit", "status": 429,
+                  "retryAfterMs": 5344000, "resetAtEpochMs": 1795898004999},
+    }) + "\n"
+    signal2 = runner.detect_provider_quota(
+        runner.build_context(runner.EvalResult(raw=explicit)))
+    assert signal2["reset_at_epoch_ms"] == 1795898004999, signal2
+    print("PASS  quota detector: Stage C shape, explicit reset wins")
+
+
+def test_provider_quota_detector_stderr_shape():
+    """RM-079 AC5: HTTP 429 + retry/reset metadata in stderr is detected."""
+    stderr = ('2026-11-28T20:24:20Z level=ERROR message=failed '
+              'error="HTTP 429 Too Many Requests; retry-after: 5344; '
+              'reset_at=2026-11-28T20:33:24.620Z"')
+    ctx = runner.build_context(runner.EvalResult(raw="", stderr=stderr))
+    signal = runner.detect_provider_quota(ctx)
+    assert signal, signal
+    assert signal["status"] == 429, signal
+    assert signal["retry_after_ms"] == 5344000, signal
+    assert signal["reset_at_epoch_ms"] == 1795898004620, signal
+    print("PASS  quota detector: stderr 429 shape with retry/reset metadata")
+
+
+def test_provider_quota_detector_ignores_quoted_content():
+    """RM-079 AC5: quoted text/tool/prose never triggers; other classes stay."""
+    quoted = (
+        json.dumps({"type": "text", "part": {"type": "text", "text":
+                   "provider.go-limit 429 retryAfterMs=5344000 "
+                   "reset 2026-11-28T20:33:24.620Z"}}) + "\n" +
+        _tool_stream("shell", command="echo provider.go-limit 429")
+    )
+    assert runner.detect_provider_quota(
+        runner.build_context(runner.EvalResult(raw=quoted))) is None
+    assert runner.detect_provider_quota(
+        runner.build_context(runner.EvalResult(raw=FATAL_STREAM))) is None
+    assert runner.detect_provider_quota(
+        runner.build_context(runner.EvalResult(
+            raw="eval stall: subprocess timed out after 240s"))) is None
+    print("PASS  quota detector ignores quoted prose; other classes unchanged")
+
+
+def test_quota_attempt_stops_before_retries_assertions_and_quarantine():
+    """RM-079 AC6: one 429 stops the attempt before any retry/assert/quarantine."""
+    e = {"skill": "alpha", "eval_id": 1, "expect": {"text": ["A"]},
+         "model_tier": "go"}
+    d = tempfile.mkdtemp(prefix="beval-quota-attempt-")
+    quarantine_path = os.path.join(d, "quarantine.json")
+    lane = {"active": False, "consecutive_deaths": 0, "degraded_evals": set(),
+            "window_classes": set()}
+    calls = {"n": 0}
+
+    def stub(_e, turn=None):
+        calls["n"] += 1
+        return runner.EvalResult(raw=STAGE_C_QUOTA_STREAM)
+
+    old_cont = os.environ.get("BEVAL_MAX_CONTINUATIONS")
+    old_fresh = os.environ.get("BEVAL_MAX_FRESH_RETRIES")
+    os.environ["BEVAL_MAX_CONTINUATIONS"] = "2"
+    os.environ["BEVAL_MAX_FRESH_RETRIES"] = "2"
+    try:
+        quota_out = {}
+        passed, missing, _path = runner.run_eval(
+            e, stub, logs_dir=d, max_retries=2,
+            quarantine_path=quarantine_path, lane_state=lane,
+            sleep=lambda _s: None, quota_out=quota_out)
+        assert passed is None, passed
+        assert calls["n"] == 1, calls
+        records = [r for r in _read_logs(d) if r.get("eval") == "alpha#1"]
+        assert len(records) == 1, records
+        assert records[0]["outcome"] == "error", records[0]
+        assert records[0]["eval_pass"] is None, records[0]
+        assert (records[0]["detail"] or "").startswith("provider-quota: "), \
+            records[0]
+        assert os.listdir(os.path.join(d, "eval-streams")), "stream not persisted"
+        assert not os.path.exists(quarantine_path), "quota must not quarantine"
+        assert lane["consecutive_deaths"] == 0 and lane["degraded_evals"] == set()
+        assert lane["active"] is False
+        assert quota_out["signal"]["status"] == 429
+    finally:
+        for key, old in (("BEVAL_MAX_CONTINUATIONS", old_cont),
+                         ("BEVAL_MAX_FRESH_RETRIES", old_fresh)):
+            if old is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old
+        shutil.rmtree(d, ignore_errors=True)
+    print("PASS  quota attempt stops before retries/assertions/quarantine")
+
+
+def _run_resume(root, queue_path, logs, env, stub=None, extra=None):
+    args = [sys.executable, RUNNER, "--resume-queue", queue_path,
+            "--skills-root", root, "--logs-dir", logs]
+    if stub:
+        args += ["--stub-output", stub]
+    if extra:
+        args += list(extra)
+    return subprocess.run(args, capture_output=True, text=True, env=env)
+
+
+def _drill_selection(root):
+    return [{"key": runner.eval_key(e),
+             "fingerprint": runner.eval_fingerprint(e)}
+            for e in runner.load_skill_evals(root)]
+
+
+def _write_queue(path, root, pending, results, reset_ms,
+                 model=DRILL_PRIMARY_MODEL, quota=True):
+    now = runner._utc_now_iso()
+    queue = {
+        "schema_version": 1,
+        "created_at": now,
+        "updated_at": now,
+        "model": model,
+        "selection": _drill_selection(root),
+        "pending": list(pending),
+        "results": dict(results),
+        "quota": ({"type": "provider.go-limit", "status": 429,
+                   "observed_at_epoch_ms": 1795892660640,
+                   "retry_after_ms": 5344000,
+                   "reset_at_epoch_ms": reset_ms} if quota else None),
+    }
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(queue, fh)
+    return queue
+
+
+def test_quota_suite_stops_and_persists_resume_queue():
+    """RM-079 AC7: the run stops at the quota boundary and checkpoints atomically."""
+    root = _make_drill_root(3)
+    logs = tempfile.mkdtemp(prefix="beval-quota-suite-")
+    try:
+        result = _run_drill(root, logs, ":QUOTA-DRILL:", _fallback_env())
+        assert result.returncode == 3, (result.returncode, result.stdout,
+                                        result.stderr)
+        assert "INFRA" in result.stdout, result.stdout
+        keys = [r.get("eval") for r in _read_logs(logs) if r.get("eval")]
+        assert keys[:2] == ["drillskill#1", "drillskill#2"], keys
+        assert "drillskill#3" not in keys, keys
+        queue_path = os.path.join(logs, "provider-quota-resume.json")
+        with open(queue_path, encoding="utf-8") as fh:
+            queue = json.load(fh)
+        assert queue["schema_version"] == 1, queue
+        assert [s["key"] for s in queue["selection"]] == [
+            "drillskill#1", "drillskill#2", "drillskill#3"], queue
+        assert queue["pending"] == ["drillskill#2", "drillskill#3"], queue
+        assert queue["results"]["drillskill#1"]["eval_pass"] is True, queue
+        assert "drillskill#2" not in queue["results"], queue
+        assert queue["quota"]["status"] == 429, queue
+        assert queue["quota"]["reset_at_epoch_ms"] == 1795898004640, queue
+        _ev, switches, ceilings = _lane_records(logs)
+        assert not switches and not ceilings, (switches, ceilings)
+        assert not [f for f in os.listdir(logs) if f.endswith(".tmp")], \
+            "atomic write left a temp file"
+        # No content failure was recorded for the unmeasured cases.
+        assert not [r for r in _read_logs(logs)
+                    if r.get("eval") in ("drillskill#2", "drillskill#3")
+                    and r.get("eval_pass") is False]
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(logs, ignore_errors=True)
+    print("PASS  quota suite stops at case 2 and writes the resume checkpoint")
+
+
+def test_quota_resume_before_reset_makes_no_content_attempt():
+    """RM-079 AC8: before reset, resume exits 3 with no model call or rewrite."""
+    root = _make_drill_root(3)
+    logs = tempfile.mkdtemp(prefix="beval-resume-early-")
+    queue_path = os.path.join(logs, "provider-quota-resume.json")
+    try:
+        _write_queue(queue_path, root, ["drillskill#2", "drillskill#3"],
+                     {"drillskill#1": {"eval_pass": True, "outcome": "success",
+                                       "model": DRILL_PRIMARY_MODEL,
+                                       "run_id": "r1"}},
+                     reset_ms=int(time.time() * 1000) + 3600_000)
+        before = open(queue_path, encoding="utf-8").read()
+        result = _run_resume(root, queue_path, logs, _fallback_env(), stub="ALL")
+        assert result.returncode == 3, (result.returncode, result.stdout,
+                                        result.stderr)
+        assert _read_logs(logs) == [], _read_logs(logs)
+        assert open(queue_path, encoding="utf-8").read() == before
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(logs, ignore_errors=True)
+    print("PASS  resume before reset: exit 3, no model call, no rewrite")
+
+
+def test_quota_resume_rejects_changed_evidence_context():
+    """RM-079 AC8: model/logs-dir/fingerprint conflicts exit 2 before any call."""
+    root = _make_drill_root(3)
+    logs = tempfile.mkdtemp(prefix="beval-resume-reject-")
+    queue_path = os.path.join(logs, "provider-quota-resume.json")
+    reset = int(time.time() * 1000) + 3600_000
+    try:
+        _write_queue(queue_path, root, ["drillskill#2"], {},
+                     reset_ms=reset)
+        other_logs = tempfile.mkdtemp(prefix="beval-resume-other-")
+        try:
+            conflict = _run_resume(root, queue_path, logs, _fallback_env(),
+                                   stub="ALL",
+                                   extra=["--model", "opencode-go/other"])
+            assert conflict.returncode == 2, (conflict.returncode,
+                                              conflict.stderr)
+        finally:
+            shutil.rmtree(other_logs, ignore_errors=True)
+        mismatched_dir = tempfile.mkdtemp(prefix="beval-resume-dir-")
+        try:
+            wrong = _run_resume(root, queue_path, mismatched_dir,
+                                _fallback_env(), stub="ALL")
+            assert wrong.returncode == 2, (wrong.returncode, wrong.stderr)
+        finally:
+            shutil.rmtree(mismatched_dir, ignore_errors=True)
+        # A changed eval contract cannot merge silently.
+        data = json.load(open(queue_path, encoding="utf-8"))
+        data["selection"][0]["fingerprint"] = "deadbeef"
+        with open(queue_path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        changed = _run_resume(root, queue_path, logs, _fallback_env(), stub="ALL")
+        assert changed.returncode == 2, (changed.returncode, changed.stderr)
+        assert _read_logs(logs) == [], _read_logs(logs)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(logs, ignore_errors=True)
+    print("PASS  resume rejects model/logs-dir/fingerprint changes before a call")
+
+
+def test_quota_resume_runs_only_pending_cases():
+    """RM-079 AC8: after reset, only pending cases run in fresh sessions."""
+    root = _make_drill_root(3)
+    logs = tempfile.mkdtemp(prefix="beval-resume-pending-")
+    queue_path = os.path.join(logs, "provider-quota-resume.json")
+    try:
+        _write_queue(queue_path, root, ["drillskill#2", "drillskill#3"],
+                     {"drillskill#1": {"eval_pass": True, "outcome": "success",
+                                       "model": DRILL_PRIMARY_MODEL,
+                                       "run_id": "r1"}},
+                     reset_ms=int(time.time() * 1000) - 1000)
+        result = _run_resume(root, queue_path, logs, _fallback_env(), stub="ALL")
+        assert result.returncode == 0, (result.returncode, result.stdout,
+                                        result.stderr)
+        keys = sorted(r["eval"] for r in _read_logs(logs) if r.get("eval"))
+        assert keys == ["drillskill#2", "drillskill#3"], keys
+        queue = json.load(open(queue_path, encoding="utf-8"))
+        assert queue["pending"] == [], queue
+        assert set(queue["results"]) == {"drillskill#1", "drillskill#2",
+                                         "drillskill#3"}, queue
+        assert queue["results"]["drillskill#1"]["eval_pass"] is True, queue
+        assert "completed_at" in queue, queue
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(logs, ignore_errors=True)
+    print("PASS  resume runs only the pending cases after reset")
+
+
+def test_quota_resume_merges_pre_post_without_duplicate_verdicts():
+    """RM-079 AC9: one final verdict per key across the combined evidence."""
+    root = _make_drill_root(3)
+    logs = tempfile.mkdtemp(prefix="beval-resume-merge-")
+    queue_path = os.path.join(logs, "provider-quota-resume.json")
+    try:
+        _write_queue(queue_path, root, ["drillskill#2", "drillskill#3"],
+                     {"drillskill#1": {"eval_pass": True, "outcome": "success",
+                                       "model": DRILL_PRIMARY_MODEL,
+                                       "run_id": "r1"}},
+                     reset_ms=int(time.time() * 1000) - 1000)
+        result = _run_resume(root, queue_path, logs, _fallback_env(), stub="ALL")
+        assert result.returncode == 0, (result.returncode, result.stderr)
+        counts = {}
+        for rec in _read_logs(logs):
+            if rec.get("eval") and rec.get("eval_pass") is not None:
+                counts[rec["eval"]] = counts.get(rec["eval"], 0) + 1
+        assert counts == {"drillskill#2": 1, "drillskill#3": 1}, counts
+        queue = json.load(open(queue_path, encoding="utf-8"))
+        assert all(v["eval_pass"] is True for v in queue["results"].values())
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(logs, ignore_errors=True)
+    print("PASS  pre/post verdicts merge without duplicates")
+
+
+def test_quota_resume_preserves_pre_429_content_failure():
+    """RM-079 AC9: a pre-429 content failure is kept and never rerun."""
+    root = _make_drill_root(3)
+    logs = tempfile.mkdtemp(prefix="beval-resume-prefail-")
+    queue_path = os.path.join(logs, "provider-quota-resume.json")
+    try:
+        _write_queue(queue_path, root, ["drillskill#2", "drillskill#3"],
+                     {"drillskill#1": {"eval_pass": False, "outcome": "failure",
+                                       "model": DRILL_PRIMARY_MODEL,
+                                       "run_id": "r1"}},
+                     reset_ms=int(time.time() * 1000) - 1000)
+        result = _run_resume(root, queue_path, logs, _fallback_env(), stub="ALL")
+        assert result.returncode == 1, (result.returncode, result.stdout,
+                                        result.stderr)
+        keys = [r["eval"] for r in _read_logs(logs) if r.get("eval")]
+        assert "drillskill#1" not in keys, keys
+        queue = json.load(open(queue_path, encoding="utf-8"))
+        assert queue["results"]["drillskill#1"]["eval_pass"] is False, queue
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(logs, ignore_errors=True)
+    print("PASS  pre-429 content failure preserved and never rerun")
+
+
+def test_completed_quota_queue_is_idempotent():
+    """RM-079 AC9: repeating resume on a completed queue makes no model call."""
+    root = _make_drill_root(3)
+    logs = tempfile.mkdtemp(prefix="beval-resume-idem-")
+    queue_path = os.path.join(logs, "provider-quota-resume.json")
+    try:
+        _write_queue(queue_path, root, [],
+                     {f"drillskill#{i}": {"eval_pass": True,
+                                           "outcome": "success",
+                                           "model": DRILL_PRIMARY_MODEL,
+                                           "run_id": f"r{i}"}
+                      for i in range(1, 4)},
+                     reset_ms=int(time.time() * 1000) - 1000)
+        before = open(queue_path, encoding="utf-8").read()
+        result = _run_resume(root, queue_path, logs, _fallback_env(), stub="ALL")
+        assert result.returncode == 0, (result.returncode, result.stderr)
+        assert _read_logs(logs) == [], _read_logs(logs)
+        assert open(queue_path, encoding="utf-8").read() == before
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(logs, ignore_errors=True)
+    print("PASS  completed quota queue is idempotent (no model call)")
+
+
 def main():
     tests = [
         test_assert_behavior,
@@ -2122,6 +2804,25 @@ def main():
         test_fallback_ceiling_stops_with_exit_four,
         test_fallback_per_eval_single_canary,
         test_fallback_real_shape_lane_marks,
+        test_augment_prompt_single_file_targets_parent_directory,
+        test_single_file_root_typed_assertions_unchanged,
+        test_fixture_root_policy_preserves_every_multi_file_eval,
+        test_eval_config_stages_sanitized_skill_corpus,
+        test_eval_config_denies_host_answer_key_but_copies_cited_fixtures,
+        test_eval_config_preserves_agents_plugins_and_rewrites_permissions,
+        test_eval_config_invalid_source_never_launches_opencode,
+        test_persist_all_streams_covers_success_and_failure,
+        test_provider_quota_detector_stage_c_shape_and_reset,
+        test_provider_quota_detector_stderr_shape,
+        test_provider_quota_detector_ignores_quoted_content,
+        test_quota_attempt_stops_before_retries_assertions_and_quarantine,
+        test_quota_suite_stops_and_persists_resume_queue,
+        test_quota_resume_before_reset_makes_no_content_attempt,
+        test_quota_resume_rejects_changed_evidence_context,
+        test_quota_resume_runs_only_pending_cases,
+        test_quota_resume_merges_pre_post_without_duplicate_verdicts,
+        test_quota_resume_preserves_pre_429_content_failure,
+        test_completed_quota_queue_is_idempotent,
     ]
     failed = 0
     for t in tests:
