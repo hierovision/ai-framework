@@ -125,6 +125,16 @@ A red eval is one of two classes, and the run log now says which (RM-021,
   restarts a **fresh session** (`fresh retry N`, bounded by
   `BEVAL_MAX_FRESH_RETRIES`, clamp 2) and logs each attempt. The signature in
   `detail` is the actual cause — not the old opaque "fatal stream".
+- **Provider quota (infra checkpoint, RM-079)** — `outcome: "error"`,
+  `eval_pass: null`, `detail: "provider-quota: type=… status=429
+  retry_after_ms=… reset_at_epoch_ms=… observed_at_epoch_ms=…"`. A
+  `provider.go-limit` / HTTP 429 event is infrastructure, never a content
+  verdict: the runner stops the attempt before assertions, retries,
+  continuations, or quarantine, writes no content failure, and the suite
+  exits **3** after writing `<logs-dir>/provider-quota-resume.json`
+  (`--resume-queue PATH` resumes only the pending cases after the reset —
+  `--quota-reset-at <RFC3339>` when the window carries no reset instant).
+  The typed assertion schema and eval manifests are unchanged.
 
 Every turn of a failed eval is persisted beside the run log, redacted:
 
@@ -192,4 +202,5 @@ regressions:
   failure; only content misses mark an eval flaky.
 
 Exit codes: **1** = eval(s) failed the regression gate (content); **3** =
-infra (model unavailable / aborted), which is not a regression.
+infra (model unavailable / aborted / provider quota window), which is not a
+regression; **2** = usage or resume-checkpoint validation refusal.

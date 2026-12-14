@@ -37,8 +37,10 @@ skill's `"default": true` canary (fallback: first eval in file order);
 paths ignore `--limit` (sharding only). See AC6 / AC12.
 """
 import argparse
+import datetime
 import fnmatch
 import glob
+import hashlib
 import json
 import os
 import re
@@ -65,6 +67,7 @@ _SCRIPTS_DIR = os.path.join(_REPO_ROOT, "scripts")
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 import quarantine  # RM-003 AC9 single source of truth for quarantine state
+import opencode_v2 as v2  # V2 permission helpers (RM-016 sanitized staging)
 
 DETAIL_MAX = log_run.DETAIL_MAX
 
@@ -104,6 +107,16 @@ FALLBACK_DEFAULT_MODEL = "deepseek/deepseek-flash"
 FALLBACK_EVIDENCE_PREFIX = "lane-degradation-evidence: "
 FALLBACK_SWITCH_PREFIX = "lane-switch: "
 FALLBACK_CEILING_PREFIX = "lane-fallback-ceiling: "
+
+# RM-079: a provider quota window is INFRASTRUCTURE, never a content verdict.
+# The terminal record carries this prefix with `outcome="error"` and
+# `eval_pass=None`, so aggregators never count it as a pass or a failure.
+QUOTA_DETAIL_PREFIX = "provider-quota: "
+RESUME_QUEUE_FILENAME = "provider-quota-resume.json"
+RESUME_QUEUE_SCHEMA_VERSION = 1
+# RM-016 staging excludes (well-known answer-key and dependency-cache trees).
+SKILL_STAGE_EXCLUDES = ("evals", "node_modules", "__pycache__", ".scratch")
+CACHE_STAGE_EXCLUDES = ("node_modules", "__pycache__", ".scratch")
 
 
 def fallback_config(environ):
@@ -235,6 +248,161 @@ def filter_evals(evals, include_deferred=False, limit=None, skill=None,
 def is_transient(text):
     """True when an eval output/detail carries a transient-failure indicator."""
     return bool(TRANSIENT_RE.search(text or ""))
+
+
+# ---------------------------------------------------------------------------
+# RM-079: structured provider-quota detection (pure; no model, no network).
+#
+# A quota window is infrastructure, not a content verdict: the runner must
+# stop the affected attempt and checkpoint the run instead of retrying,
+# continuing, asserting, or quarantining. The detector reads ONLY structured
+# error evidence — an error-type event's `error` object, or an HTTP 429 line in
+# the captured server stderr — so agent prose, text events, and tool output
+# that merely quote `provider.go-limit` or `429` never trigger it.
+# ---------------------------------------------------------------------------
+
+QUOTA_TYPE_RE = re.compile(r"go-limit|rate.?limit|quota|too many requests", re.I)
+QUOTA_STDERR_RE = re.compile(
+    r"\b429\b|too many requests|rate.?limit|go-limit|quota", re.I)
+
+
+def _int_value(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _rfc3339_to_epoch_ms(value):
+    """Parse an RFC3339 timestamp to epoch milliseconds (None when unparsable)."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    return int(parsed.timestamp() * 1000)
+
+
+def _explicit_reset_ms(err, ev):
+    """An explicit reset instant wins over timestamp-plus-retry arithmetic."""
+    for source in (err, ev):
+        if not isinstance(source, dict):
+            continue
+        for key in ("resetAtEpochMs", "reset_at_epoch_ms", "resetAtMs",
+                    "reset_at_ms"):
+            value = _int_value(source.get(key))
+            if value:
+                return value
+        for key in ("resetAt", "reset_at", "reset"):
+            value = _rfc3339_to_epoch_ms(source.get(key))
+            if value:
+                return value
+    return None
+
+
+def _quota_signal(type_name, status, observed, retry, reset):
+    return {
+        "type": type_name or "provider.go-limit",
+        "status": status if status is not None else 429,
+        "observed_at_epoch_ms": observed,
+        "retry_after_ms": retry,
+        "reset_at_epoch_ms": reset,
+    }
+
+
+def _quota_from_events(events):
+    for ev in events or []:
+        if ev.get("type") != "error":
+            continue
+        err = ev.get("error")
+        if not isinstance(err, dict):
+            continue
+        type_name = str(err.get("type") or err.get("name") or "")
+        status = _int_value(err.get("status")
+                            if err.get("status") is not None
+                            else err.get("statusCode"))
+        structured = bool(QUOTA_TYPE_RE.search(type_name))
+        if not structured and status != 429:
+            continue
+        if status == 429 and not structured:
+            # A bare 429 wrapper is only quota when the payload names the class;
+            # otherwise it stays an ordinary transient/provider error.
+            if not QUOTA_TYPE_RE.search(json.dumps(err)):
+                continue
+        observed = _int_value(ev.get("timestamp"))
+        retry = _int_value(err.get("retryAfterMs")
+                           if err.get("retryAfterMs") is not None
+                           else err.get("retry_after_ms"))
+        reset = _explicit_reset_ms(err, ev)
+        if reset is None and observed is not None and retry is not None:
+            reset = observed + retry
+        return _quota_signal(type_name, status, observed, retry, reset)
+    return None
+
+
+def _quota_from_stderr(stderr):
+    for line in (stderr or "").splitlines():
+        if not QUOTA_STDERR_RE.search(line):
+            continue
+        retry = None
+        m = re.search(r"retry[-_ ]?after(?:_ms)?\s*[:=]\s*(\d+)", line, re.I)
+        if m:
+            seconds = not re.search(r"ms", m.group(0), re.I)
+            retry = int(m.group(1)) * (1000 if seconds else 1)
+        m_ms = re.search(r"retryAfterMs\"?\s*[:=]\s*(\d+)", line)
+        if m_ms:
+            retry = int(m_ms.group(1))
+        reset = None
+        m_rfc = re.search(
+            r"reset(?:_at)?\D{0,4}(\d{4}-\d{2}-\d{2}T[0-9:.]+Z?)", line, re.I)
+        if m_rfc:
+            reset = _rfc3339_to_epoch_ms(m_rfc.group(1))
+        if reset is None:
+            m_reset = re.search(
+                r"(?:x-ratelimit-reset|reset|reset_at)\D{0,4}(\d{10,13})",
+                line, re.I)
+            if m_reset:
+                raw = int(m_reset.group(1))
+                reset = raw * 1000 if raw < 10 ** 12 else raw
+        type_name = "provider.go-limit"
+        m_type = re.search(r"(provider\.go-limit|rate.?limit|429)", line, re.I)
+        if m_type and "429" in m_type.group(0):
+            type_name = "provider.go-limit"
+        status = 429 if re.search(r"\b429\b|too many requests", line, re.I) else None
+        return _quota_signal(type_name, status, None, retry, reset)
+    return None
+
+
+def detect_provider_quota(ctx):
+    """Return sanitized quota metadata, or None (see RM-079).
+
+    Structured error events are checked first (a real provider event); the
+    server stderr is the fallback shape. Text events, tool-event input, and
+    agent prose never reach either surface.
+    """
+    signal = _quota_from_events(ctx.get("events"))
+    if signal:
+        return signal
+    return _quota_from_stderr(ctx.get("stderr"))
+
+
+def quota_detail(signal):
+    """Bounded `provider-quota: ` detail line: structured fields only."""
+    signal = signal or {}
+    parts = [
+        f"type={signal.get('type')}",
+        f"status={signal.get('status')}",
+        f"retry_after_ms={signal.get('retry_after_ms')}",
+        f"reset_at_epoch_ms={signal.get('reset_at_epoch_ms')}",
+        f"observed_at_epoch_ms={signal.get('observed_at_epoch_ms')}",
+    ]
+    return (QUOTA_DETAIL_PREFIX + " ".join(parts))[:DETAIL_MAX]
 
 
 def _dead_session(ctx):
@@ -672,7 +840,8 @@ def _has_work_activity(ctx):
 
 
 def run_eval(e, get_output, logs_dir=None, model=None, max_retries=1,
-             sleep=time.sleep, quarantine_path=None, lane_state=None):
+             sleep=time.sleep, quarantine_path=None, lane_state=None,
+             quota_out=None):
     """Run one eval via `get_output(e)`, assert, and write a run-log record.
 
     Returns (passed, missing, record_path). `model` (concrete ID, e.g.
@@ -695,9 +864,31 @@ def run_eval(e, get_output, logs_dir=None, model=None, max_retries=1,
     result = get_output(e)
     try:
         ctx = build_context(result)
+        turns = [("initial", result)]
+
+        def quota_stop(signal, turns_so_far):
+            """RM-079: terminal INFRA record; stop before any retry or assert."""
+            if quota_out is not None:
+                quota_out["signal"] = signal
+            detail = quota_detail(signal)
+            _persist_event_streams(logs_dir, e, turns_so_far)
+            path = log_run.log_record({
+                "kind": "eval",
+                "skill": e["skill"],
+                "eval": eval_key(e),
+                "agent": None,
+                "model": model or e.get("model_tier"),
+                "outcome": "error",
+                "eval_pass": None,
+                "detail": detail,
+            }, logs_dir=logs_dir)
+            return None, [detail], path
+
+        signal = detect_provider_quota(ctx)
+        if signal:
+            return quota_stop(signal, turns)
         best_missing = assert_eval(e, ctx)
         missing = best_missing
-        turns = [("initial", result)]
         # A turn with NO events at all is a stall (provider/gateway), not an
         # agent error: repeated attempts burn ~4 min each for nothing
         # (2026-09-30: modeling-threats#1 stalled 4x = 16 of a 20-min shard).
@@ -744,11 +935,14 @@ def run_eval(e, get_output, logs_dir=None, model=None, max_retries=1,
             sleep(delay)
             result = get_output(e)
             ctx = build_context(result)
+            turns.append((f"transient{attempts}", result))
+            signal = detect_provider_quota(ctx)
+            if signal:
+                return quota_stop(signal, turns)
             missing = assert_eval(e, ctx)
             best_missing = missing if len(missing) < len(best_missing) else best_missing
             if not ctx["events"]:
                 no_event_turns += 1
-            turns.append((f"transient{attempts}", result))
         # Deterministic continuation policy (2026-09-21, the mechanical form
         # of an eval-run orchestrator): a turn that ends with MISSING
         # assertions and ZERO write/edit events is a premature stop — the
@@ -796,11 +990,14 @@ def run_eval(e, get_output, logs_dir=None, model=None, max_retries=1,
                     result.close()
                 result = get_output(e, {"session_id": session_id, "nudge": nudge})
                 ctx = build_context(result)
+                turns.append((f"continuation{continuations}", result))
+                signal = detect_provider_quota(ctx)
+                if signal:
+                    return quota_stop(signal, turns)
                 missing = assert_eval(e, ctx)
                 best_missing = missing if len(missing) < len(best_missing) else best_missing
                 if not ctx["events"]:
                     no_event_turns += 1
-                turns.append((f"continuation{continuations}", result))
 
         nudge_session()
 
@@ -838,11 +1035,14 @@ def run_eval(e, get_output, logs_dir=None, model=None, max_retries=1,
                 result.close()
             result = get_output(e)  # fresh session
             ctx = build_context(result)
+            turns.append((f"fresh{fresh}", result))
+            signal = detect_provider_quota(ctx)
+            if signal:
+                return quota_stop(signal, turns)
             missing = assert_eval(e, ctx)
             best_missing = missing if len(missing) < len(best_missing) else best_missing
             if not ctx["events"]:
                 no_event_turns += 1
-            turns.append((f"fresh{fresh}", result))
             nudge_session()  # a fresh session that stalls gets the same nudge
             if no_event_turns >= 2:
                 break  # two no-event turns: stop burning the budget on a stall
@@ -876,8 +1076,13 @@ def run_eval(e, get_output, logs_dir=None, model=None, max_retries=1,
                     lane_state["consecutive_deaths"] = 0
                 detail = ("missing: " + " | ".join(best_missing))[:DETAIL_MAX]
             _persist_event_streams(logs_dir, e, turns)
-        elif lane_state is not None and not lane_state.get("active"):
-            lane_state["consecutive_deaths"] = 0  # a pass closes the window
+        else:
+            if lane_state is not None and not lane_state.get("active"):
+                lane_state["consecutive_deaths"] = 0  # a pass closes the window
+            # RM-016/AC4: opt-in evidence switch — persist EVERY turn of a green
+            # eval for the live independence audit (default stays failure-only).
+            if os.environ.get("BEVAL_PERSIST_ALL_STREAMS") == "1":
+                _persist_event_streams(logs_dir, e, turns)
         tok_in, tok_out, tok_cost = _token_totals(turns)
         rec = {
             "kind": "eval",
@@ -932,8 +1137,13 @@ def augment_prompt(prompt, workdir, files, skill=None, skills_root=None):
     rels = _fixture_repo_rels(skill, files, skills_root)
     root = None
     if rels:
+        # RM-078: the fixture ROOT is the common parent directory of the
+        # materialized destinations. `commonpath(rels)` names the single FILE
+        # for a one-file fixture, which is not a directory (agents then tried
+        # to treat `.../AGENTS.md` as the repo root). Multi-file roots are
+        # unchanged: the parents of sibling files share the same directory.
         try:
-            root = os.path.commonpath(rels)
+            root = os.path.commonpath([os.path.dirname(rel) for rel in rels])
         except ValueError:
             root = None
     if not root:
@@ -1362,6 +1572,114 @@ def _capture_process(argv, cwd=None, env=None, timeout=240):
     return rc, "".join(out_lines), "".join(err_lines), timed_out, first["ms"]
 
 
+# ---------------------------------------------------------------------------
+# RM-016: isolated, sanitized per-run config staging.
+#
+# A fresh eval invocation must not see the host answer keys
+# (`<ambient>/skills/<skill>/evals/evals.json`). Each run gets its own
+# XDG_CONFIG_HOME below the `beval-*` workdir with real sanitized copies of
+# every skill (evals/, caches, and .scratch excluded), the agents/plugins/
+# reference corpus preserved, and an ordered deny-first permission set that
+# allows only the run workdir and the sanitized config.
+# ---------------------------------------------------------------------------
+
+class EvalConfigError(RuntimeError):
+    """The ambient OpenCode config could not be read as a JSON object."""
+
+
+def ambient_config_dir(environ=None):
+    """The ambient `<XDG_CONFIG_HOME>/opencode` (or `~/.config/opencode`)."""
+    environ = os.environ if environ is None else environ
+    xdg = environ.get("XDG_CONFIG_HOME")
+    if xdg:
+        return os.path.join(os.path.abspath(os.path.expanduser(xdg)), "opencode")
+    return os.path.join(os.path.expanduser("~"), ".config", "opencode")
+
+
+def _read_config_object(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except OSError as exc:
+        raise EvalConfigError(f"config unreadable: {path} ({exc})")
+    except ValueError as exc:
+        raise EvalConfigError(f"config is not valid JSON: {path} ({exc})")
+    if not isinstance(data, dict):
+        raise EvalConfigError(f"config root is not a JSON object: {path}")
+    return data
+
+
+def load_ambient_config(config_dir):
+    """Read the first ambient config document; `{}` when none exists.
+
+    A malformed, unreadable, or non-object document raises `EvalConfigError`
+    so the caller fails closed BEFORE spawning opencode — never a silent
+    fallback to the host config.
+    """
+    for name in ("opencode.jsonc", "opencode.json", "config.json"):
+        path = os.path.join(config_dir, name)
+        if os.path.isfile(path):
+            return _read_config_object(path)
+    return {}
+
+
+def _copy_tree_sanitized(src, dest, excludes):
+    """Copy `src` as a REAL tree (never a symlink to the source), minus caches."""
+    if not os.path.isdir(src):
+        return False
+    shutil.copytree(src, dest, symlinks=False,
+                    ignore=shutil.ignore_patterns(*excludes), dirs_exist_ok=True)
+    return True
+
+
+def stage_eval_config(workdir, environ=None):
+    """Stage a sanitized per-run `XDG_CONFIG_HOME` below `workdir`.
+
+    Returns `{xdg_root, config_dir, config, skills_dir, grants}`. Raises
+    `EvalConfigError` when the ambient config is invalid — the caller must not
+    spawn opencode in that case.
+    """
+    environ = os.environ if environ is None else environ
+    ambient = ambient_config_dir(environ)
+    config = load_ambient_config(ambient)
+
+    xdg_root = os.path.join(workdir, ".opencode-v2", "config")
+    staged = os.path.join(xdg_root, "opencode")
+    os.makedirs(staged, exist_ok=True)
+
+    # Sanitized skill corpus: every skill, real copies, answer keys excluded.
+    staged_skills = os.path.join(staged, "skills")
+    _copy_tree_sanitized(os.path.join(ambient, "skills"), staged_skills,
+                         SKILL_STAGE_EXCLUDES)
+    # Preserved corpora: agent definitions, plugin entries, reference docs.
+    for name in ("agents", "plugins"):
+        _copy_tree_sanitized(os.path.join(ambient, name),
+                             os.path.join(staged, name), CACHE_STAGE_EXCLUDES)
+    # Reference docs: skill bodies cite `../../reference/<doc>.md` relative to
+    # a staged skill, so the staged tree needs its own `reference/`.
+    ref_source = os.path.join(ambient, "reference")
+    if not os.path.isdir(ref_source):
+        ref_source = os.path.join(_REPO_ROOT, "reference")
+    _copy_tree_sanitized(ref_source, os.path.join(staged, "reference"),
+                         CACHE_STAGE_EXCLUDES)
+
+    grants = [workdir, staged]
+    for candidate in (os.path.join(ambient, "agents"),
+                      os.path.join(ambient, "plugins"), ref_source):
+        if candidate and os.path.isdir(candidate):
+            grants.append(candidate)
+
+    doc = {k: v for k, v in config.items() if k != "permissions"}
+    doc["permissions"] = v2.permission_rules(grants)
+    with open(os.path.join(staged, "opencode.jsonc"), "w",
+              encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=2)
+        fh.write("\n")
+
+    return {"xdg_root": xdg_root, "config_dir": staged, "config": doc,
+            "skills_dir": staged_skills, "grants": grants}
+
+
 def invoke_opencode(e, model=None, turn=None):
     """Real fresh-agent invocation (CI only; needs the model credential).
 
@@ -1381,8 +1699,18 @@ def invoke_opencode(e, model=None, turn=None):
         # (installed agents/skills) stays the host default.
         v2_root = os.path.join(tmp, ".opencode-v2")
         os.makedirs(v2_root, exist_ok=True)
+        try:
+            staged = stage_eval_config(tmp, os.environ)
+        except EvalConfigError as exc:
+            # Fail closed BEFORE spawning: never fall back to the host config.
+            return EvalResult(raw=f"eval config error: {exc}")
         run_env = sandbox_env(os.environ)
+        # The staged sanitized config replaces the ambient root; the V1
+        # config-path overrides must not reintroduce the host corpus.
+        run_env.pop("OPENCODE_CONFIG_CONTENT", None)
+        run_env.pop("OPENCODE_CONFIG_DIR", None)
         run_env.update({
+            "XDG_CONFIG_HOME": staged["xdg_root"],
             "OPENCODE_DB": os.path.join(v2_root, "opencode.db"),
             "XDG_STATE_HOME": os.path.join(v2_root, "state"),
             "XDG_CACHE_HOME": os.path.join(v2_root, "cache"),
@@ -1567,6 +1895,18 @@ def _drill_stall_result(first_ms="none"):
 
 _DRILL_FALLBACK_COST = 0.02
 
+# RM-079 drill: the recorded Stage C provider-quota shape (retryAfterMs
+# 5,344,000; the timestamp plus retry yields reset epoch 1795898004640).
+_DRILL_QUOTA_OBSERVED_MS = 1795892660640
+_DRILL_QUOTA_RETRY_MS = 5344000
+_DRILL_QUOTA_STREAM = json.dumps({
+    "type": "error",
+    "timestamp": _DRILL_QUOTA_OBSERVED_MS,
+    "sessionID": "ses_quota_drill",
+    "error": {"type": "provider.go-limit", "status": 429,
+              "retryAfterMs": _DRILL_QUOTA_RETRY_MS},
+}) + "\n"
+
 
 def _drill_fallback_pass(e):
     """Passing typed synthesis for the healthy direct-key lane, with a measured
@@ -1622,6 +1962,12 @@ def stub_result(e, mode, calls, lane_state=None):
         return _drill_fallback_pass(e)
     if mode.startswith(":EXTERNAL-REJECT:"):
         return EvalResult(raw=_DRILL_DEAD_STREAM, stderr=_DRILL_EXTERNAL_STDERR)
+    if mode.startswith(":QUOTA-DRILL:"):
+        # RM-079 three-case drill: #1 passes, #2 emits the recorded Stage C 429,
+        # #3 must never be invoked (the suite stops and checkpoints).
+        if eval_key(e) == "drillskill#2":
+            return EvalResult(raw=_DRILL_QUOTA_STREAM)
+        return _stub_typed_result(e)
     if mode.startswith(":MISS:"):
         if e.get("expected_behavior"):
             return EvalResult(raw="\n".join(e["expected_behavior"][1:]))
@@ -1708,6 +2054,263 @@ def _missing_eval_keys(selected, logs_dir):
     """RM-021 AC2: list selected eval keys with no final record."""
     final = _final_eval_keys(logs_dir)
     return [eval_key(e) for e in selected if eval_key(e) not in final]
+
+
+# ---------------------------------------------------------------------------
+# RM-079: atomic, reset-gated resume checkpoints.
+#
+# The checkpoint is a closed version-1 JSON artifact next to the run log. It
+# never carries a provider response body, credentials, or a content verdict
+# for an unmeasured case — `results` holds only measured content verdicts and
+# `pending` names the unmeasured cases in their original order.
+# ---------------------------------------------------------------------------
+
+class ResumeQueueError(ValueError):
+    """The resume checkpoint is missing, malformed, or inconsistent."""
+
+
+def eval_fingerprint(e):
+    """sha256 of the normalized eval contract (prompt/assertions/fixtures)."""
+    payload = {
+        "skill": e.get("skill"),
+        "eval_id": e.get("eval_id"),
+        "prompt": e.get("prompt"),
+        "expect": e.get("expect"),
+        "expected_behavior": e.get("expected_behavior"),
+        "files": e.get("files"),
+        "timeout": e.get("timeout"),
+        "default": bool(e.get("default")),
+        "core": bool(e.get("core")),
+    }
+    blob = json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _utc_now_iso():
+    return datetime.datetime.now(datetime.timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
+
+
+def write_resume_queue(path, payload):
+    """Atomically write the checkpoint: same-directory temp + `os.replace`."""
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".provider-quota-resume-",
+                               suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+    return path
+
+
+def _validated_queue(data):
+    if not isinstance(data, dict):
+        raise ResumeQueueError("resume queue root is not a JSON object")
+    if data.get("schema_version") != RESUME_QUEUE_SCHEMA_VERSION:
+        raise ResumeQueueError(
+            f"unsupported resume queue schema_version {data.get('schema_version')!r}")
+    selection = data.get("selection")
+    if not isinstance(selection, list) or not selection:
+        raise ResumeQueueError("resume queue selection is empty or malformed")
+    for item in selection:
+        if not isinstance(item, dict) or not isinstance(item.get("key"), str) \
+                or not isinstance(item.get("fingerprint"), str):
+            raise ResumeQueueError("resume queue selection entry is malformed")
+    if not isinstance(data.get("pending"), list) or \
+            not all(isinstance(k, str) for k in data["pending"]):
+        raise ResumeQueueError("resume queue pending is malformed")
+    if not isinstance(data.get("results"), dict):
+        raise ResumeQueueError("resume queue results is malformed")
+    quota = data.get("quota")
+    if quota is not None and not isinstance(quota, dict):
+        raise ResumeQueueError("resume queue quota is malformed")
+    return data
+
+
+def load_resume_queue(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except OSError as exc:
+        raise ResumeQueueError(f"resume queue unreadable: {path} ({exc})")
+    except ValueError as exc:
+        raise ResumeQueueError(f"resume queue is not valid JSON: {path} ({exc})")
+    return _validated_queue(data)
+
+
+def build_resume_queue(selected, latest, quota, model):
+    """A fresh version-1 checkpoint from this run's measured state."""
+    results = {}
+    for e in selected:
+        rec = latest.get(eval_key(e)) or {}
+        if rec.get("eval_pass") is not None:
+            results[eval_key(e)] = {
+                "eval_pass": bool(rec.get("eval_pass")),
+                "outcome": rec.get("outcome"),
+                "model": rec.get("model"),
+                "run_id": rec.get("run_id"),
+            }
+    pending = [eval_key(e) for e in selected if eval_key(e) not in results]
+    selection = [{"key": eval_key(e), "fingerprint": eval_fingerprint(e)}
+                 for e in selected]
+    now = _utc_now_iso()
+    return {
+        "schema_version": RESUME_QUEUE_SCHEMA_VERSION,
+        "created_at": now,
+        "updated_at": now,
+        "model": model,
+        "selection": selection,
+        "pending": pending,
+        "results": results,
+        "quota": quota,
+    }
+
+
+def _parse_reset_at(text):
+    epoch = _rfc3339_to_epoch_ms(text)
+    if epoch is None:
+        raise ResumeQueueError(f"--quota-reset-at is not RFC3339: {text!r}")
+    return epoch
+
+
+def resume_main(args, all_evals):
+    """Reset-gated, validated resume of a provider-quota checkpoint.
+
+    Returns the process exit code (2 usage/validation, 3 reset-not-due or a
+    later quota stop, 0/1 measured outcome). Never sleeps and never uses
+    `opencode run --continue`.
+    """
+    try:
+        queue = load_resume_queue(args.resume_queue)
+    except ResumeQueueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    checkpoint_dir = os.path.dirname(os.path.abspath(args.resume_queue))
+    if args.logs_dir and (os.path.realpath(args.logs_dir)
+                          != os.path.realpath(checkpoint_dir)):
+        print("error: --logs-dir must match the resume checkpoint directory "
+              f"({checkpoint_dir})", file=sys.stderr)
+        return 2
+
+    checkpoint_model = queue.get("model")
+    if args.model and checkpoint_model and args.model != checkpoint_model:
+        print(f"error: --model {args.model!r} conflicts with the checkpoint "
+              f"model {checkpoint_model!r}", file=sys.stderr)
+        return 2
+    model = args.model or checkpoint_model
+
+    by_key = {eval_key(e): e for e in all_evals}
+    selected = []
+    for item in queue["selection"]:
+        e = by_key.get(item["key"])
+        if e is None:
+            print(f"error: resume queue names an eval that no longer exists: "
+                  f"{item['key']}", file=sys.stderr)
+            return 2
+        if eval_fingerprint(e) != item["fingerprint"]:
+            print(f"error: eval contract changed since the checkpoint: "
+                  f"{item['key']}", file=sys.stderr)
+            return 2
+        selected.append(e)
+    selected_by_key = {eval_key(e): e for e in selected}
+
+    selection_order = [item["key"] for item in queue["selection"]]
+    requested = set(queue["pending"])
+    if requested - set(selection_order):
+        print("error: resume queue pending names an unselected eval",
+              file=sys.stderr)
+        return 2
+    pending = [key for key in selection_order if key in requested]
+
+    quota = queue.get("quota") or {}
+    reset_at = None
+    if args.quota_reset_at:
+        try:
+            reset_at = _parse_reset_at(args.quota_reset_at)
+        except ResumeQueueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+    elif isinstance(quota.get("reset_at_epoch_ms"), int):
+        reset_at = quota["reset_at_epoch_ms"]
+    if reset_at is None:
+        print("error: the checkpoint carries no reset instant; supply "
+              "--quota-reset-at <RFC3339>", file=sys.stderr)
+        return 2
+
+    now_ms = int(time.time() * 1000)
+    if now_ms < reset_at:
+        print(f"provider quota reset not due until epoch {reset_at}ms; no "
+              "model call made", file=sys.stderr)
+        return 3
+    if not pending:
+        print("resume queue already complete; no model call made")
+        return 0
+
+    results = dict(queue.get("results") or {})
+    logs_dir = checkpoint_dir
+    stub_calls = {}
+
+    def get_output(e, turn=None):
+        if args.stub_output is not None:
+            return stub_result(e, args.stub_output, stub_calls)
+        return invoke_opencode(e, model=model, turn=turn)
+
+    def persist(pending_keys, completed=False):
+        queue["results"] = results
+        queue["pending"] = list(pending_keys)
+        queue["updated_at"] = _utc_now_iso()
+        if completed:
+            queue["completed_at"] = _utc_now_iso()
+        write_resume_queue(args.resume_queue, queue)
+
+    for index, key in enumerate(list(pending)):
+        e = selected_by_key[key]
+        quota_out = {}
+        try:
+            passed, missing, path = run_eval(
+                e, get_output, logs_dir=logs_dir, model=model,
+                max_retries=args.max_retries, quota_out=quota_out)
+        except Exception as exc:  # isolate a crash like the main loop does
+            path = _record_infra_error(e, exc, logs_dir=logs_dir, model=model)
+            passed, missing = False, [str(exc)]
+        if passed is None:
+            queue["quota"] = quota_out.get("signal") or quota
+            persist(pending[index:])
+            print(f"INFRA  {key}  -> {path}")
+            print("another provider quota window was hit; checkpoint updated",
+                  file=sys.stderr)
+            return 3
+        rec = _last_record(path)
+        results[key] = {
+            "eval_pass": bool(passed),
+            "outcome": rec.get("outcome"),
+            "model": rec.get("model"),
+            "run_id": rec.get("run_id"),
+        }
+        print(f"{'PASS' if passed else 'FAIL'}  {key}  -> {path}")
+        persist(pending[index + 1:])
+
+    queue["quota"] = quota
+    persist([], completed=True)
+    failed = [k for k, v in results.items() if not v.get("eval_pass")]
+    if failed:
+        print(f"{len(failed)} resumed eval(s) recorded a content failure",
+              file=sys.stderr)
+        return 1
+    print("all resumed evals passed")
+    return 0
 
 
 # ---------------------------------------------------------------------------
@@ -1918,9 +2521,19 @@ def main(argv=None):
                         "replays it through the typed matcher instead of invoking "
                         "opencode (no model, no network). The directory is the "
                         "workdir for artifact predicates.")
+    p.add_argument("--resume-queue", default=None,
+                   help="RM-079: resume the pending cases of a provider-quota "
+                        "checkpoint (provider-quota-resume.json) after its reset. "
+                        "Evidence dir defaults to the checkpoint's parent.")
+    p.add_argument("--quota-reset-at", default=None,
+                   help="RM-079: RFC3339 reset instant for --resume-queue when the "
+                        "checkpoint carries no reset metadata. Never guessed, never "
+                        "slept until.")
     args = p.parse_args(argv)
 
     all_evals = load_skill_evals(args.skills_root)
+    if args.resume_queue:
+        return resume_main(args, all_evals)
     ci_mode = args.ci or bool(os.environ.get("AI_FRAMEWORK_FREE_TIER")) or bool(os.environ.get("CI"))
     if args.model and ci_mode:
         try:
@@ -2066,6 +2679,7 @@ def main(argv=None):
 
     for i, e in enumerate(selected):
         model_now = lane_model(state, args.model)
+        quota_out = {}
         # RM-021 AC2: isolate per-eval exceptions so one crash cannot drop the
         # rest of the shard. Record an infra error and continue.
         try:
@@ -2073,7 +2687,8 @@ def main(argv=None):
                                              model=model_now,
                                              max_retries=args.max_retries,
                                              quarantine_path=quarantine_path,
-                                             lane_state=state)
+                                             lane_state=state,
+                                             quota_out=quota_out)
         except Exception as exc:
             path = _record_infra_error(e, exc, logs_dir=args.logs_dir,
                                        model=model_now)
@@ -2081,6 +2696,22 @@ def main(argv=None):
         attempted += 1
         latest[eval_key(e)] = _last_record(path)
         rec = latest[eval_key(e)]
+        if passed is None:
+            # RM-079: one provider 429 stops the selected run at the quota
+            # boundary — no retry, no continuation, no fallback re-attempt, no
+            # completeness gate, no quarantine. Persist the resume queue.
+            _emit(f"INFRA  {e['skill']}#{e['eval_id']}  -> {path}")
+            _emit(f"      {rec.get('detail') or 'provider quota'}",
+                  file=sys.stderr)
+            queue_path = os.path.join(
+                args.logs_dir or log_run.DEFAULT_LOGS_DIR,
+                RESUME_QUEUE_FILENAME)
+            checkpoint = build_resume_queue(
+                selected, latest, quota_out.get("signal"), args.model)
+            write_resume_queue(queue_path, checkpoint)
+            _emit(f"provider quota stop; resume queue written: {queue_path} "
+                  f"(exit 3)", file=sys.stderr)
+            return 3
         status = "PASS" if passed else "FAIL"
         _emit(f"{status}  {e['skill']}#{e['eval_id']}  -> {path}")
         if not passed:
