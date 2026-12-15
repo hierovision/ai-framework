@@ -318,6 +318,49 @@ def test_api_server_uses_cli_for_local_service_url():
         assert obs._api_server("https://remote.example") is None
 
 
+def test_api_call_never_uses_discovered_url_for_http():
+    """2026-12-15 (delegation-wake-hardening): api_call must not take the
+    unauthenticated direct-HTTP path for a `service status`-discovered URL;
+    with no caller-supplied URL it runs the authenticated `opencode api` CLI."""
+    obs = _load_observe()
+    v2 = obs.v2
+    seen = {"runs": [], "http": []}
+    real_run, real_http = v2.subprocess.run, v2._http
+    real_cache = dict(v2._service_cache)
+
+    class Proc:
+        def __init__(self, out):
+            self.stdout = out
+            self.stderr = ""
+            self.returncode = 0
+
+    def fake_run(argv, **kw):
+        seen["runs"].append(list(argv))
+        if len(argv) >= 2 and argv[1] == "service":
+            return Proc('{"urls": ["http://127.0.0.1:51303"]}')
+        return Proc('{"data": {"id": "ses_x"}}\nHTTP 200')
+
+    def fake_http(*args, **kw):
+        seen["http"].append(args)
+        return 200, {}
+
+    try:
+        with _env({"OPENCODE_V2_NO_SERVICE": None, "OPENCODE_V2_SERVICE_URL": None,
+                   "OPENCODE_WAKE_URL": None, "OPENCODE_V2_API_VIA_CLI": None}):
+            v2.subprocess.run = fake_run
+            v2._http = fake_http
+            v2.reset_service_cache()
+            status, payload = v2.api_call("GET", "/api/session/ses_x")
+            assert status == 200, (status, payload)
+            assert not seen["http"], seen["http"]
+            assert any(r[:2] == [v2.binary(), "api"] for r in seen["runs"]), seen["runs"]
+    finally:
+        v2.subprocess.run = real_run
+        v2._http = real_http
+        v2._service_cache.clear()
+        v2._service_cache.update(real_cache)
+
+
 def test_ac2_failure_names_missing_markers():
     obs = _load_observe()
     td = tempfile.mkdtemp(prefix="observe-ac2f-")
@@ -703,6 +746,25 @@ def test_status_hook_snapshot_keeps_one_terminal_wake():
         assert len([l for l in lines if " WAKE " in l]) == 1, lines
     finally:
         shutil.rmtree(td, ignore_errors=True)
+
+
+def test_resumed_attempt_scopes_to_latest_start():
+    """2026-12-15: a --session resume appends a second START; the previous
+    attempt's BLOCKED / STEP lines must not classify the new attempt."""
+    obs = _load_observe()
+    hb = {"entries": [
+        ("2026-12-14T13:59:29Z", "START", "p.md"),
+        ("2026-12-14T13:59:40Z", "STEP", "1/2 recon"),
+        ("2026-12-14T13:59:29Z", "BLOCKED", "opencode exited 1"),
+        ("2026-12-14T14:00:00Z", "START", "p.md"),
+        ("2026-12-14T14:00:25Z", "SURVEY", "running"),
+    ]}
+    assert obs.terminal_line(hb) is None, "old attempt's BLOCKED must not match"
+    assert obs.start_epoch(hb) == obs._parse_ts("2026-12-14T14:00:00Z"), obs.start_epoch(hb)
+    assert obs.classify(hb, None, 5.0, 480, False)[0] == "AWAITING"
+    assert obs.child_evidence(hb, False) is False, "old attempt's STEP must not count"
+    hb["entries"].append(("2026-12-14T14:01:00Z", "DONE", "ok"))
+    assert obs.classify(hb, None, 5.0, 480, False)[0] == "success"
 
 
 def main():

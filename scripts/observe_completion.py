@@ -111,19 +111,32 @@ def heartbeat_task(path):
     return None
 
 
+def current_entries(hb):
+    """Entries of the current attempt: those from the latest START onward.
+
+    A `--session` resume appends a fresh START to the same heartbeat file
+    (2026-12-15); the previous attempt's BLOCKED/DONE line must not classify
+    the new attempt.
+    """
+    entries = list(hb.get("entries", [])) if hb else []
+    start = None
+    for index, (_ts, tag, _rest) in enumerate(entries):
+        if tag == "START":
+            start = index
+    return entries[start:] if start is not None else entries
+
+
 def start_epoch(hb):
-    """Epoch of the dispatcher's START line (the child window floor), or None."""
-    for ts, tag, _rest in (hb.get("entries", []) if hb else []):
+    """Epoch of the CURRENT attempt's START line (the child window floor)."""
+    for ts, tag, _rest in current_entries(hb):
         if tag == "START":
             return _parse_ts(ts)
     return None
 
 
 def terminal_line(hb):
-    """The dispatcher's terminal heartbeat entry: (tag, rest) or None."""
-    if not hb:
-        return None
-    for ts, tag, rest in hb.get("entries", []):
+    """The CURRENT attempt's terminal heartbeat entry: (tag, rest) or None."""
+    for _ts, tag, rest in current_entries(hb):
         if tag in ("DONE", "BLOCKED"):
             return tag, rest
     return None
@@ -133,7 +146,7 @@ def child_evidence(hb, child_has_parts):
     """True once the child has proven it runs: a child-owned line or DB parts."""
     if child_has_parts:
         return True
-    for _ts, tag, _rest in (hb.get("entries", []) if hb else []):
+    for _ts, tag, _rest in current_entries(hb):
         if tag in _CHILD_TAGS:
             return True
     return False
@@ -142,11 +155,11 @@ def child_evidence(hb, child_has_parts):
 def liveness_age(hb, child_last_epoch, wall_now):
     """Age of the freshest non-observer activity, or None.
 
-    The observer's own SURVEY/WAKE lines are excluded so they cannot keep a
-    dead child looking fresh.
+    Scoped to the current attempt. The observer's own SURVEY/WAKE lines are
+    excluded so they cannot keep a dead child looking fresh.
     """
     epochs = []
-    for ts, tag, _rest in reversed((hb or {}).get("entries", [])):
+    for ts, tag, _rest in reversed(current_entries(hb)):
         if ts and tag not in _OWNER_TAGS:
             ep = _parse_ts(ts)
             if ep is not None:

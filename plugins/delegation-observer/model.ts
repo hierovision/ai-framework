@@ -277,23 +277,38 @@ export function createTuiModel(ctx: any) {
     bump();
   });
 
+  // A startup `plugin.list` answer of `missing` (the service cold-boots after
+  // the TUI starts) must not stick for the whole session: the timer re-checks
+  // the plugin record. Concurrent callers share one in-flight promise (so an
+  // awaiting `showStatus` still waits for the fresh answer).
+  let pluginRefresh: Promise<void> | null = null;
+  const refreshPlugin = () => {
+    if (pluginRefresh) return pluginRefresh;
+    pluginRefresh = (async () => {
+      try {
+        const candidates = [ctx?.location?.directory, process.cwd()]
+          .filter((dir): dir is string => Boolean(dir));
+        setPluginStatus(await readPluginStatus(ctx.client, candidates));
+        refreshServerHealth();
+        bump();
+      } finally {
+        pluginRefresh = null;
+      }
+    })();
+    return pluginRefresh;
+  };
+
   bootstrap();
   const timer = setInterval(() => {
     refreshActive();
     refreshRoots();
     apply(tick(state));
     refreshServerHealth();
+    void refreshPlugin();
     bump();
   }, TICK_MS);
   timer?.unref?.();
 
-  const refreshPlugin = async () => {
-    const candidates = [ctx?.location?.directory, process.cwd()]
-      .filter((dir): dir is string => Boolean(dir));
-    setPluginStatus(await readPluginStatus(ctx.client, candidates));
-    refreshServerHealth();
-    bump();
-  };
   void refreshPlugin();
   refreshServerHealth();
 

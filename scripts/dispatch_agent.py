@@ -841,10 +841,13 @@ def main(argv=None):
     # A private server (--standalone, or the implicit one used for grants) is
     # unchanged: those children remain covered by the durable observer.
     server_url = a.server
-    if not server_url and delegation_to and not (a.standalone or grant_dirs):
+    if not server_url and delegation_to and not a.standalone:
         # Only an explicitly orchestrated dispatch joins the shared service
         # (the TUI's event stream owns that child). A headless dispatch keeps
-        # its previous behavior — no implicit service attachment.
+        # its previous behavior — no implicit service attachment. Profile
+        # allow_dirs do NOT force --standalone here: the default profiles all
+        # carry grants, and forcing a private server hid every default
+        # delegated child from the TUI observer (2026-12-15).
         server_url = v2.service_url()
     if server_url:
         opencode_argv += ["--server", server_url]

@@ -1340,6 +1340,28 @@ def test_interactive_dispatch_joins_the_shared_service():
         shutil.rmtree(work, ignore_errors=True)
 
 
+def test_profile_default_dispatch_still_joins_the_shared_service():
+    """2026-12-15 (delegation-wake-hardening): the default `--profile auto`
+    allow_dirs must not force --standalone for an orchestrated dispatch; the
+    shared service takes the child so the TUI observer sees it."""
+    work = tempfile.mkdtemp(prefix="dispatch-shared-profile-")
+    try:
+        dump = os.path.join(work, "argv.json")
+        r = _run("valid", extra=["--delegation-to", "ses_parent",
+                                 "--contract", "implement-handoff"],
+                 env_extra={"STUB_DUMP_ARGV": dump,
+                            "OPENCODE_V2_NO_SERVICE": "",
+                            "STUB_SERVICE_URL": "http://127.0.0.1:4096"})
+        assert r.rc == 0, (r.rc, r.stderr)
+        v2.reset_service_cache()
+        argv = json.loads(r.argv_dump)
+        assert argv[argv.index("--server") + 1] == "http://127.0.0.1:4096", argv
+        assert "--standalone" not in argv, argv
+    finally:
+        v2.reset_service_cache()
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def _run_detached(mode, extra=None):
     """Launch a detached dispatch; the parent returns a handle, the child runs."""
     td = tempfile.mkdtemp(prefix="dispatch-detach-")
