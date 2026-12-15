@@ -272,6 +272,12 @@ jobs:
       - name: Install library skills + agents (global layout)
         run: bash install.sh
 
+      # Ubuntu 24.04 (ubuntu-latest) restricts unprivileged user namespaces via
+      # AppArmor; the eval runner's mount-namespace sandbox needs them
+      # (RM-016 follow-up, 2026-12-15).
+      - name: Allow unprivileged user namespaces (eval isolation)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Run selected eval
         env:
           # `eval` environment secret (RM-073 P1-1) — this job is main-only.

@@ -44,6 +44,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -1464,6 +1465,78 @@ def sandbox_env(environ):
             if k in SANDBOX_ALLOW_EXACT or k.startswith(SANDBOX_ALLOW_PREFIXES)}
 
 
+# --- OS-level filesystem isolation (2026-12-15, RM-016 follow-up) -----------
+#
+# The staged config has no `evals/`, but a shell-capable fresh agent can still
+# search the host filesystem and read `<repo>/skills/<skill>/evals/evals.json`
+# (the 2026-12-14 sourcing-external-skills#7 host-checkout read).
+# `external_directory` is best-effort for `shell`; this is the OS boundary:
+# mask the repo checkout with an empty tmpfs inside a user+mount namespace
+# around the child so the path does not exist for the eval process tree.
+
+def isolation_masks(repo_root=None):
+    """Existing checkout paths to mask: the repo root and its git worktrees.
+
+    The 2026-12-15 live check showed the agent can find another worktree
+    checkout of the same repo (e.g. ~/repos/worktrees/ai-framework/<name>);
+    masking only `_REPO_ROOT` is not enough.
+    """
+    root = os.path.abspath(repo_root or _REPO_ROOT)
+    masks = [root]
+    try:
+        proc = subprocess.run(["git", "-C", root, "worktree", "list",
+                               "--porcelain"], capture_output=True, text=True,
+                              timeout=15)
+        for line in (proc.stdout or "").splitlines():
+            if line.startswith("worktree "):
+                path = os.path.abspath(line[len("worktree "):].strip())
+                if os.path.isdir(path) and path not in masks:
+                    masks.append(path)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return masks
+
+
+def _top_masks(masks):
+    """Drop nested masks: a tmpfs over an ancestor already hides its children
+    (and a child mount point would not exist after the parent is masked)."""
+    ordered = sorted({os.path.abspath(m) for m in masks}, key=len)
+    kept = []
+    for path in ordered:
+        if not any(path == q or path.startswith(q + os.sep) for q in kept):
+            kept.append(path)
+    return kept
+
+
+def sandbox_argv(argv, repo_root=None, masks=None):
+    """Wrap argv so the child sees every checkout path masked by an empty tmpfs.
+
+    Uses unprivileged user + mount namespaces:
+    `unshare --user --map-root-user --mount sh -c '<mount; exec>' <argv...>`.
+    """
+    targets = _top_masks(masks if masks is not None
+                         else isolation_masks(repo_root))
+    mounts = " && ".join(
+        f"mount -t tmpfs tmpfs {shlex.quote(path)}" for path in targets)
+    inner = f'mount --make-rprivate / && {mounts} && exec "$@"'
+    return ["unshare", "--user", "--map-root-user", "--mount",
+            "sh", "-c", inner, "beval-sandbox", *argv]
+
+
+def sandbox_check(repo_root=None):
+    """None when the mount-namespace sandbox works here, else a reason string."""
+    try:
+        proc = subprocess.run(sandbox_argv(["true"], repo_root),
+                              capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return str(exc)
+    if proc.returncode != 0:
+        lines = (proc.stderr or proc.stdout or "").strip().splitlines()
+        tail = lines[-1] if lines else ""
+        return f"unshare rc={proc.returncode}: {tail[:200]}"
+    return None
+
+
 def eval_timeout(e, environ):
     """Stall timeout (seconds) for one eval: manifest override > env > 240.
 
@@ -1748,6 +1821,11 @@ def invoke_opencode(e, model=None, turn=None):
             argv = ["opencode"] + opencode_run_args(
                     tmp, augment_prompt(e["prompt"], tmp, e.get("files"),
                                         skill=e["skill"]), model=model)
+        isolation_error = sandbox_check(_REPO_ROOT)
+        if isolation_error:
+            return EvalResult(
+                raw=f"eval isolation unavailable: {isolation_error}")
+        argv = sandbox_argv(argv, _REPO_ROOT)
         _startup_log(
             f"spawn eval={eval_key(e)} argv={argv} cwd={tmp} "
             f"db={run_env.get('OPENCODE_DB')} "

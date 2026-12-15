@@ -165,6 +165,22 @@ can find the repo checkout (`sourcing-external-skills#7` did: `sed`/`ls`/
 That host-checkout shell read is a dated residual; OS-level filesystem
 isolation is a follow-up.
 
+**OS-level filesystem isolation (2026-12-15, RM-016 follow-up).** `invoke_opencode`
+wraps every `opencode run` argv via `sandbox_argv`: `unshare --user
+--map-root-user --mount sh -c 'mount --make-rprivate / && mount -t tmpfs
+tmpfs <mask> && … && exec "$@"' beval-sandbox <opencode argv…>` — every
+checkout path is masked by an empty tmpfs inside the child's mount namespace:
+the repo root and every existing `git worktree list` checkout (the first
+isolated live check, 2026-12-15, found the answer key in another worktree —
+`~/repos/worktrees/ai-framework/opencode-v2/skills/.../evals/evals.json`;
+nested masks are dropped as a parent tmpfs already hides them). The workdir
+and staged config stay writable. `sandbox_check` runs before the spawn: when
+the namespace cannot be created the eval fails closed with `eval isolation
+unavailable: …` (an `outcome="error"` record, no opencode session). GitHub
+`ubuntu-latest` (24.04) needs the
+`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` step (both
+eval workflows carry it).
+
 **Provider quota windows checkpoint — they are not content failures (RM-079).**
 `detect_provider_quota` reads only structured evidence: an `error` event's
 `error` object (`type="provider.go-limit"` / status 429 / `retryAfterMs`) or
