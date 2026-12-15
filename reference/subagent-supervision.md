@@ -95,6 +95,11 @@ heartbeat path and cites this section; the dispatcher never re-defines the
 protocol. Line format and the parser regex live in `scripts/watch_agent.py`
 (unknown tags parse as `RAW` entries and do not harm the reader).
 
+**Attempt scope (2026-12-15).** A `--session` resume appends a fresh `START`
+to the same heartbeat file; the completion-observer classifies only entries
+from the latest `START` onward (`current_entries`), so a prior attempt's
+`BLOCKED`/`DONE` line (or its `STEP` lines) never classifies the new attempt.
+
 **Poll-gated status claims.** An orchestrator may claim a dispatch `running` /
 `complete` / `failed` only from polled durable lines — child heartbeat lines,
 the observer's `SURVEY` / `WAKE` observations, `watch_agent --json` output, or

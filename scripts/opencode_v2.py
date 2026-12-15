@@ -360,6 +360,22 @@ def reset_service_cache():
     _service_cache["checked"] = False
 
 
+def _direct_service_url(server=None):
+    """A caller-supplied URL for direct HTTP — never the `service status` discovery.
+
+    A discovered local service URL carries no credentials: `_http` would 401
+    (the 2026-12-14 wake preflight did). Auto-discovered URLs go through the
+    authenticated `opencode api` CLI instead (2026-12-15).
+    """
+    if server:
+        return server.rstrip("/")
+    for key in ("OPENCODE_V2_SERVICE_URL", "OPENCODE_WAKE_URL"):
+        value = os.environ.get(key)
+        if value:
+            return value.rstrip("/")
+    return None
+
+
 def _http(method, url, body=None, timeout=10):
     data = None if body is None else json.dumps(body).encode("utf-8")
     req = urllib.request.Request(url, data=data, method=method)
@@ -392,7 +408,7 @@ def api_call(method, path, body=None, server=None, timeout=30):
     """
     method = method.upper()
     url = None if os.environ.get("OPENCODE_V2_API_VIA_CLI") == "1" \
-        else service_url(server)
+        else _direct_service_url(server)
     if url:
         return _http(method, url + path, body, timeout=timeout)
     argv = [binary(), "api", method, path]
