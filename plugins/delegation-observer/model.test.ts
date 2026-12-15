@@ -540,6 +540,31 @@ test("one interval tick refreshes the live map and the rows", (t) => {
   }
 });
 
+test("the timer re-checks a missing plugin record and clears the banner", async (t) => {
+  // 2026-12-15 (delegation-wake-hardening): the service can cold-boot after
+  // the TUI starts, so the construction-time `plugin.list` answer is missing.
+  // The TICK_MS timer must re-query and clear the stale banner.
+  t.mock.timers.enable({ apis: ["Date", "setInterval"], now: OLD + 20 * 3_600_000 });
+  const { ctx } = mockHost({ plugin: "missing" });
+  let active = false;
+  ctx.client.plugin.list = async () => active
+    ? [{ id: "delegation-observer", state: { status: "active" }, features: { tui: true } }]
+    : [];
+  const model = createTuiModel(ctx);
+  try {
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+    await flush();
+    assert.match(model.banner() ?? "", /not loaded/, "startup miss shows the banner");
+    active = true;
+    t.mock.timers.tick(5_000); // TICK_MS: the timer re-queries plugin.list
+    await flush();
+    assert.equal(model.banner(), null, "a later tick clears the stale miss");
+  } finally {
+    model.dispose();
+    t.mock.timers.reset();
+  }
+});
+
 test("every projection reads the version signal so a bump re-renders", (t) => {
   // The render dependency is a plain signal read, so a node test cannot use a
   // reactive effect here (solid's server build makes createEffect a no-op).
