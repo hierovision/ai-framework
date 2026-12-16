@@ -200,12 +200,54 @@ worktree invoke it as
 `python3 ~/repos/ai-framework/scripts/session_guard.py …`):
 
 ```
-# observe a live tree (read-only; no kill without explicit authority)
+# one guard process per dispatch wave: start before dispatch (automatic
+# inclusive watermark at guard start); observe read-only, no kill without
+# explicit authority
 python3 scripts/session_guard.py --root <session-id> --watch 15 --json
+
+# explicit watermark for a wave dispatched just before guard startup
+python3 scripts/session_guard.py --root <session-id> --watermark-ms <ms> --once --json
 
 # own the root process: abort is mechanical (process-group SIGTERM→SIGKILL)
 python3 scripts/session_guard.py --root <id> --wrap -- opencode run ...
 ```
+
+**Wave scope and budget (RM-054).** Use `one guard process per dispatch wave`:
+the guard resolves one immutable, inclusive `watermark_ms` at process start
+(`--watermark-ms` overrides it for a wave dispatched just before guard
+startup; `--fixed-now` is the deterministic test seam) and holds it constant
+across polls. Descendants with `time_created >= watermark_ms` are in scope —
+inclusive means a child created at exactly the watermark is supervised — and
+the root stays in scope for identity and budget evidence; historical failures
+before the watermark are out of scope for detection (no historical
+`wave-failure` or root-age abort). `--json` reports the watermark as
+top-level integer `watermark_ms` and limits `nodes` to the root plus in-scope
+descendants. `--budget-minutes` measures the supervised window from the watermark (default 45; 0 disables), not root age, and `budget-exceeded`
+evidence names `supervised window …`. The existing depth cap and 60-second
+wave grouping apply only within the scoped set; no persistent checkpoint
+exists, and one guard process per wave is the scope boundary.
+
+**Watch / wrap lifetime (RM-054).** `--once` is one scan and exits with its
+verdict code. Observe-mode `--watch` has no natural wave-completion exit without `--wrap`: it re-scans every N seconds until an abort-class result
+(sentinel + record, exit 5 with kill authority or exit 2 `ABORT-PENDING`
+without it), an unknown root/DB result (exit 4 — root/DB unresolvable), or
+operator termination (SIGTERM) after the wave's terminal evidence arrives;
+quiet or completed children alone never imply observe-mode exit. `--wrap` exits after the wrapped command ends and its final scan, with `--watch`
+controlling the scan cadence; if an abort fires under `--wrap` the guard
+returns 5 without waiting for the command. Per-wave composition: start one
+guard process per wave — the guard start is the default watermark, and
+`--wrap` gives the guard a command-owned lifetime (one final scan after the
+command ends) when the wave itself is wrapped.
+
+**Kill authority (2026-12-16).** Observe mode without `--root-pid` has no
+mechanical kill authority: an abort-class hit writes the ABORT sentinel and
+one run-log record, prints `ABORT-PENDING`, exits 2, and leaves the root
+alive. Mechanical root termination stays limited to `--wrap` (the guard owns
+the root process group) or the paired `--kill-root --root-pid PID`
+(`--root-pid` alone grants nothing); the guard never guesses a PID with
+`pgrep` because `opencode session` has no abort subcommand. 2026-12-16 accept-as-designed: no `--root-pid` means no mechanical kill authority — the
+operator reads the sentinel/`ABORT-PENDING` line and terminates the root
+explicitly.
 
 Pattern registry v1 (each detector grounded in an observed incident;
 `--contract` enables RM-023 marker validation):
@@ -219,7 +261,7 @@ Pattern registry v1 (each detector grounded in an observed incident;
 | `stalled` | watchdog verdict STALLED/DEAD | kill-child |
 | `identical-retry-loop` | ≥ `--retry-cap` (default 2) identical relaunches of the same agent + prompt digest after failed results within `--retry-window-min` (RM-024's bound, enforced) | **abort** |
 | `wave-failure` | ≥ `--wave-ratio` (default 0.6) of one dispatch wave failing with a shared pattern (the 2026-10-07 reviewer-wave shape: 3 of 5 empty) | **abort** |
-| `budget-exceeded` | tree wall clock > `--budget-minutes` (default 45; 0 disables) | **abort** |
+| `budget-exceeded` | supervised window from the watermark > `--budget-minutes` (default 45; 0 disables) | **abort** |
 
 `kill-child` is surfaced, not executed: an in-session Task child lives inside
 the root process and has no separate pid (its kill is the root abort), while a

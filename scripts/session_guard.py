@@ -140,8 +140,36 @@ def enumerate_tree(con, root_id, max_depth=2):
 # --- per-node result + evidence readers --------------------------------------
 
 def result_text(con, session_id):
-    """Final assistant text from V2 `session_message` (empty when none)."""
-    return v2.result_text(con, session_id)
+    """Final assistant text from V2 `session_message`/`session_part` (empty
+    when none). V2 2.4.2 writes assistant parts to `session_part` with an
+    empty inline `content` list; fall back to that store when needed."""
+    text = v2.result_text(con, session_id)
+    if text.strip() or con is None:
+        return text
+    try:
+        cur = con.cursor()
+        cur.execute(
+            "SELECT id FROM session_message WHERE session_id=?"
+            " AND type='assistant' ORDER BY seq DESC LIMIT 1", (session_id,))
+        row = cur.fetchone()
+        if not row:
+            return ""
+        cur.execute(
+            "SELECT data FROM session_part WHERE session_id=? AND message_id=?"
+            " ORDER BY ordinal", (session_id, row[0]))
+        texts = []
+        for (raw,) in cur.fetchall():
+            try:
+                data = json.loads(raw) if raw else {}
+            except (TypeError, ValueError):
+                continue
+            if isinstance(data, dict) and data.get("type") == "text":
+                part = data.get("text") or ""
+                if part.strip():
+                    texts.append(part)
+        return "\n".join(texts)
+    except sqlite3.Error:
+        return ""
 
 
 def _permission_denial(parts):
@@ -237,14 +265,38 @@ def _hit(pattern, sessions, evidence):
             "sessions": sorted(sessions), "evidence": evidence}
 
 
+def scope_nodes(nodes, watermark_ms):
+    """Root plus descendants created at/after the inclusive watermark.
+
+    `watermark_ms=None` is the direct-detector compatibility path: the full
+    tree stays in scope (pre-RM-054 behavior)."""
+    if watermark_ms is None or not nodes:
+        return nodes
+    return [nodes[0]] + [n for n in nodes[1:]
+                         if (n["time_created"] or 0) >= watermark_ms]
+
+
+def resolve_watermark(args):
+    """One immutable watermark per guard process: explicit flag, else the
+    deterministic `--fixed-now` test seam, else the guard start clock."""
+    if args.watermark_ms is not None:
+        return int(args.watermark_ms)
+    if args.fixed_now is not None:
+        return int(args.fixed_now * 1000)
+    return int(time.time() * 1000)
+
+
 def detect_patterns(con, nodes, *, contract=None, wave_ratio=0.6,
                     retry_cap=2, retry_window_min=30, budget_minutes=45,
                     call_seconds=300, stall_seconds=240, loop_repeats=3,
-                    wave_window_s=60, wave_min_children=2, now=None):
+                    wave_window_s=60, wave_min_children=2, watermark_ms=None,
+                    now=None):
     now = time.time() if now is None else now
     hits = []
     if not nodes:
         return hits
+    if watermark_ms is not None:
+        nodes = scope_nodes(nodes, watermark_ms)
     root = nodes[0]
     children = [n for n in nodes if n["depth"] >= 1]
 
@@ -394,13 +446,17 @@ def detect_patterns(con, nodes, *, contract=None, wave_ratio=0.6,
                     f"wave@{(wave[0]['time_created'] or 0)}: {len(sids)}/"
                     f"{len(wave)} children failed with {pattern}"))
 
-    # -- budget (AC7) --------------------------------------------------------
+    # -- budget (AC7; RM-054: measured from the watermark when scoped) -------
     if budget_minutes and budget_minutes > 0:
-        age = now - (root["time_created"] or now) / 1000.0
+        if watermark_ms is not None:
+            age = now - watermark_ms / 1000.0
+            evidence = (f"supervised window {age/60:.0f}min "
+                        f"> budget {budget_minutes}min")
+        else:
+            age = now - (root["time_created"] or now) / 1000.0
+            evidence = f"tree age {age/60:.0f}min > budget {budget_minutes}min"
         if age > budget_minutes * 60:
-            hits.append(_hit(
-                "budget-exceeded", [root["id"]],
-                f"tree age {age/60:.0f}min > budget {budget_minutes}min"))
+            hits.append(_hit("budget-exceeded", [root["id"]], evidence))
     return hits
 
 
@@ -487,17 +543,19 @@ def select_root(con, args):
     return None
 
 
-def scan_once(args, root_id):
+def scan_once(args, root_id, watermark_ms=None):
     con = connect(args.db)
     if con is None:
         return None, None, None
     try:
         nodes = enumerate_tree(con, root_id, max_depth=2)
+        nodes = scope_nodes(nodes, watermark_ms)
         hits = detect_patterns(
             con, nodes, contract=args.contract, wave_ratio=args.wave_ratio,
             retry_cap=args.retry_cap, retry_window_min=args.retry_window_min,
             budget_minutes=args.budget_minutes, call_seconds=args.call_seconds,
-            stall_seconds=args.stall_seconds, now=args.fixed_now)
+            stall_seconds=args.stall_seconds, watermark_ms=watermark_ms,
+            now=args.fixed_now)
         return nodes, hits, con
     finally:
         if con is not None:
@@ -585,7 +643,12 @@ def main(argv=None):
     ap.add_argument("--watch", type=int, metavar="SECONDS", default=0,
                     help="re-scan every N seconds until the wrapped cmd ends")
     ap.add_argument("--budget-minutes", type=float, default=45,
-                    help="tree wall-clock budget; 0 disables (default 45)")
+                    help="supervised-window budget from the watermark; "
+                         "0 disables (default 45)")
+    ap.add_argument("--watermark-ms", type=int, default=None,
+                    help="inclusive event watermark (ms epoch) scoping "
+                         "descendants and the budget origin; default: "
+                         "resolved once at guard start")
     ap.add_argument("--wave-ratio", type=float, default=0.6)
     ap.add_argument("--call-seconds", type=int, default=300)
     ap.add_argument("--stall-seconds", type=int, default=240)
@@ -623,6 +686,9 @@ def main(argv=None):
               f"{', '.join(sorted(_validator().CONTRACTS))})", file=sys.stderr)
         return 4
 
+    # One watermark per guard process, held constant across every poll.
+    watermark_ms = resolve_watermark(a)
+
     con = connect(a.db)
     if con is None:
         print("error: cannot open a read-only opencode.db", file=sys.stderr)
@@ -646,7 +712,7 @@ def main(argv=None):
         time.sleep(0.3)
 
     def one_pass():
-        nodes, hits, _ = scan_once(a, root_id)
+        nodes, hits, _ = scan_once(a, root_id, watermark_ms)
         if nodes is None:
             print("error: DB disappeared mid-run", file=sys.stderr)
             return 4, "unknown"
@@ -656,6 +722,7 @@ def main(argv=None):
         verdict, code = decide(hits)
         if a.json:
             print(json.dumps({"root": root_id, "verdict": verdict,
+                              "watermark_ms": watermark_ms,
                               "nodes": nodes, "hits": hits}, default=str),
                   flush=True)
         else:

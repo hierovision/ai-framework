@@ -6,6 +6,7 @@ One test per acceptance criterion AC1–AC10 (AC11–AC13 are docs/CI/smoke
 checks outside this suite). Run: python3 scripts/test_session_guard.py
 """
 import importlib.util
+import inspect
 import json
 import os
 import shutil
@@ -434,6 +435,7 @@ def test_abort_mechanics_wrap():
         proc = subprocess.Popen(
             [sys.executable, GUARD, "--root", "root", "--watch", "1",
              "--retry-cap", "2", "--retry-window-min", "30",
+             "--watermark-ms", str(T0),
              "--sentinel", sentinel, "--logs-dir", logs_dir, "--json",
              "--fixed-now", str(fixed_now), "--db", dbp,
              # leader + a grandchild in the same process group: a plain
@@ -504,7 +506,8 @@ def test_observe_mode_safety():
         # budget abort-class, observe mode: no kill authority
         r = subprocess.run(
             [sys.executable, GUARD, "--root", "root", "--once",
-             "--budget-minutes", "45", "--sentinel", sentinel,
+             "--budget-minutes", "45", "--watermark-ms", str(T0),
+             "--sentinel", sentinel,
              "--logs-dir", logs_dir, "--json",
              "--fixed-now", str(now), "--db", dbp],
             capture_output=True, text=True, timeout=30)
@@ -516,7 +519,8 @@ def test_observe_mode_safety():
         sentinel2 = os.path.join(work, "ABORT2.root")
         r2 = subprocess.run(
             [sys.executable, GUARD, "--root", "root", "--once",
-             "--budget-minutes", "45", "--sentinel", sentinel2,
+             "--budget-minutes", "45", "--watermark-ms", str(T0),
+             "--sentinel", sentinel2,
              "--logs-dir", logs_dir, "--fixed-now", str(now), "--db", dbp,
              "--kill-root", "--root-pid", str(victim.pid)],
             capture_output=True, text=True, timeout=30)
@@ -703,6 +707,7 @@ def test_observe_watch_rescans():
         proc = subprocess.Popen(
             [sys.executable, GUARD, "--root", "root", "--watch", "1",
              "--budget-minutes", "0",  # warn-only tree: no abort-class pattern
+             "--watermark-ms", str(T0),
              "--db", dbp, "--json"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         time.sleep(2.5)  # >= 2 scans at 1s cadence
@@ -1152,6 +1157,189 @@ def test_control_interrupt_is_a_typed_call_without_kill_authority():
         assert "guard-only" in guard.CONTROL["guard.kill"]
     finally:
         shutil.rmtree(td, ignore_errors=True)
+
+
+# --- RM-054: per-wave watermark scope, budget origin, CLI default -------------
+
+def _wave_session(prefix, idx, parent, created, failed):
+    text = None if failed else "## Findings\nok\n## Recommendation\nmerge"
+    return _result_session(f"{prefix}{idx}", parent, text=text,
+                           created=created, title=f"Review PR {idx}",
+                           agent="reviewer")
+
+
+def test_watermark_ignores_historical_wave_failure():
+    """AC1 (RM-054): a historical 3/5-empty wave before the watermark is out
+    of scope — no old-child hit, no historical wave-failure, no root-age
+    budget-exceeded — while a later healthy wave is supervised cleanly."""
+    g = _load_guard()
+    params = inspect.signature(g.detect_patterns).parameters
+    assert "watermark_ms" in params, \
+        "detect_patterns missing watermark_ms (RM-054) — no per-wave scope"
+    work = tempfile.mkdtemp(prefix="guard-wm-hist-")
+    try:
+        dbp = os.path.join(work, "opencode.db")
+        root = {"id": "root", "parent_id": None, "title": "orchestrator",
+                "time_created": T0, "time_updated": T0}
+        sessions, messages, parts = [], [], []
+        old_ids = set()
+        for i in range(5):
+            s, m, p = _wave_session("old", i, "root", T0 + i * 2000, i < 3)
+            sessions += s
+            messages += m
+            parts += p
+            old_ids.add(f"old{i}")
+        watermark = T0 + 60 * 60 * 1000  # 60 min after the ancient root
+        for i in range(2):
+            s, m, p = _wave_session(
+                "new", i, "root", watermark + 60_000 + i * 1000, False)
+            sessions += s
+            messages += m
+            parts += p
+        _make_db(dbp, [root] + sessions, messages, parts)
+        now = (watermark + 120_000) / 1000
+        hits = _scan(g, dbp, "root", contract="council-lens", wave_ratio=0.6,
+                     watermark_ms=watermark, now=now)
+        assert not _hits(hits, "wave-failure"), _patterns(hits)
+        assert not _hits(hits, "budget-exceeded"), _patterns(hits)
+        for h in hits:
+            assert old_ids.isdisjoint(h["sessions"]), h
+            assert not any(oid in str(h.get("evidence", ""))
+                           for oid in old_ids), h
+        assert hits == [], _patterns(hits)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def test_watermark_retains_current_wave_failure():
+    """AC2 (RM-054): the watermark is inclusive — a new 3/5-empty wave whose
+    first child has time_created == watermark_ms fires exactly one
+    wave-failure naming only new children; no old child appears in any hit."""
+    g = _load_guard()
+    params = inspect.signature(g.detect_patterns).parameters
+    assert "watermark_ms" in params, \
+        "detect_patterns missing watermark_ms (RM-054) — no per-wave scope"
+    work = tempfile.mkdtemp(prefix="guard-wm-cur-")
+    try:
+        dbp = os.path.join(work, "opencode.db")
+        root = {"id": "root", "parent_id": None, "title": "orchestrator",
+                "time_created": T0, "time_updated": T0}
+        sessions, messages, parts = [], [], []
+        old_ids = set()
+        for i in range(5):
+            s, m, p = _wave_session("old", i, "root", T0 + i * 2000, i < 3)
+            sessions += s
+            messages += m
+            parts += p
+            old_ids.add(f"old{i}")
+        watermark = T0 + 60 * 60 * 1000
+        new_failed = set()
+        for i in range(5):
+            failed = i < 3
+            s, m, p = _wave_session(
+                "new", i, "root", watermark + i * 1000, failed)
+            sessions += s
+            messages += m
+            parts += p
+            if failed:
+                new_failed.add(f"new{i}")
+        _make_db(dbp, [root] + sessions, messages, parts)
+        now = (watermark + 5000) / 1000 + 600
+        hits = _scan(g, dbp, "root", contract="council-lens", wave_ratio=0.6,
+                     watermark_ms=watermark, now=now)
+        waves = _hits(hits, "wave-failure")
+        assert len(waves) == 1, (len(waves), _patterns(hits))
+        assert waves[0]["action"] == "abort", waves[0]
+        assert set(waves[0]["sessions"]) == new_failed, waves[0]
+        for h in hits:
+            assert old_ids.isdisjoint(h["sessions"]), h
+            assert not any(oid in str(h.get("evidence", ""))
+                           for oid in old_ids), h
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def test_long_lived_root_uses_wave_budget():
+    """AC4 (RM-054): the budget origin is watermark_ms — an ancient root
+    (7,388 min old at the watermark) with a 10-min supervised window is clean,
+    a 46-min window yields one abort-class budget-exceeded whose evidence says
+    `supervised window 46min`, and --budget-minutes 0 disables the hit."""
+    g = _load_guard()
+    params = inspect.signature(g.detect_patterns).parameters
+    assert "watermark_ms" in params, \
+        "detect_patterns missing watermark_ms (RM-054) — no wave budget origin"
+    work = tempfile.mkdtemp(prefix="guard-wm-budget-")
+    try:
+        dbp = os.path.join(work, "opencode.db")
+        root = {"id": "root", "parent_id": None, "title": "orchestrator",
+                "time_created": T0, "time_updated": T0}
+        _make_db(dbp, [root])
+        watermark = T0 + 7388 * 60 * 1000
+        clean_now = (watermark + 10 * 60 * 1000) / 1000
+        clean = _scan(g, dbp, "root", budget_minutes=45,
+                      watermark_ms=watermark, now=clean_now)
+        assert not _hits(clean, "budget-exceeded"), _patterns(clean)
+        over_now = (watermark + 46 * 60 * 1000) / 1000
+        over = _scan(g, dbp, "root", budget_minutes=45,
+                     watermark_ms=watermark, now=over_now)
+        budget = _hits(over, "budget-exceeded")
+        assert len(budget) == 1, _patterns(over)
+        assert budget[0]["action"] == "abort", budget[0]
+        assert "supervised window 46min" in budget[0]["evidence"], budget[0]
+        off = _scan(g, dbp, "root", budget_minutes=0,
+                    watermark_ms=watermark, now=over_now)
+        assert not _hits(off, "budget-exceeded"), _patterns(off)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def test_default_watermark_is_reported_and_scopes_cli():
+    """AC3 (RM-054): production CLI default resolves one watermark at startup
+    (--fixed-now seam), reports it as top-level integer watermark_ms in --json,
+    and scopes nodes to root plus descendants created at/after it; with a
+    historical failed wave and a healthy child at fixed-now it exits 0 with
+    hits == []. Pre-fix it fails on the return code (historical abort)."""
+    work = tempfile.mkdtemp(prefix="guard-wm-cli-")
+    try:
+        dbp = os.path.join(work, "opencode.db")
+        root = {"id": "root", "parent_id": None, "title": "orchestrator",
+                "time_created": T0, "time_updated": T0}
+        sessions, messages, parts = [], [], []
+        for i in range(5):
+            s, m, p = _wave_session("old", i, "root", T0 + i * 2000, i < 3)
+            sessions += s
+            messages += m
+            parts += p
+        fixed_now = T0 / 1000 + 60 * 60  # 60 min after the ancient root
+        watermark_ms = int(fixed_now * 1000)
+        s, m, p = _result_session(
+            "health1", "root",
+            text="## Findings\nok\n## Recommendation\nmerge",
+            created=watermark_ms, title="Healthy wave child", agent="reviewer")
+        sessions += s
+        messages += m
+        parts += p
+        _make_db(dbp, [root] + sessions, messages, parts)
+        sentinel = os.path.join(work, "ABORT.root")
+        logs_dir = os.path.join(work, "logs")
+        os.makedirs(logs_dir)
+        r = subprocess.run(
+            [sys.executable, GUARD, "--root", "root", "--once",
+             "--budget-minutes", "45", "--sentinel", sentinel,
+             "--logs-dir", logs_dir, "--json",
+             "--fixed-now", str(fixed_now), "--db", dbp],
+            capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+        scans = [json.loads(l) for l in r.stdout.splitlines()
+                 if l.strip().startswith("{")]
+        assert scans, r.stdout
+        scan = scans[-1]
+        assert scan["hits"] == [], scan["hits"]
+        assert scan["watermark_ms"] == watermark_ms, scan
+        assert {n["id"] for n in scan["nodes"]} == {"root", "health1"}, \
+            {n["id"] for n in scan["nodes"]}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def main():
