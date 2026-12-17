@@ -282,6 +282,24 @@ Liveness is never reimplemented: the guard imports `watch_agent`'s
 `analyze_session`/`verdict`, and its DB access is a `file:…?mode=ro` URI
 (asserted by `scripts/test_session_guard.py`).
 
+**Shared storage view (2026-12-17, OpenCode V2 2.4.2).** The watchdog
+(`watch_agent.py`), this guard (`session_guard.py`), and the completion
+observer (`observe_completion.py`) all consume the one
+`scripts/opencode_v2.py` reader. Current assistant parts come from
+`session_part` rows keyed by `message_id`/`ordinal`: `name` maps to `tool`,
+the complete `state` survives, each part carries its own
+`time_created`/`time_updated` (`_time_updated`), and message-level `finish`
+synthesizes the terminal `step-finish` marker. The choice is per message:
+normalized rows are authoritative when present, legacy inline
+`session_message.data.content` is the fallback when absent, and a message
+carrying both never duplicates blocks. `session_guard.result_text` only
+delegates to that shared reader (no direct storage SQL). Live two-wave proof
+on 2.4.2 must inspect real text/tool/step-finish parts per new child — the
+2026-12-16 terminal-text assertion through the narrow fallback is superseded
+by the fresh `LIVE PARTS PASS` evidence in
+`docs/roadmap-detail/RM-054.md`. Every watermark, budget, watch/wrap, and
+kill-authority contract above is unchanged.
+
 **Child lifecycle (in-session-Task).** In-session-Task children follow the
 same lifecycle rules as run-vehicle children. opencode.db records no
 completion column, so completion is inferred from two signals the guard

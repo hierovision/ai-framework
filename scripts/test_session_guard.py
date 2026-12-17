@@ -96,6 +96,58 @@ def _make_db(path, sessions, messages=(), parts=()):
     con.close()
 
 
+def _make_normalized_db(path, sessions, messages=(), parts=()):
+    """Opt-in real-2.4.2 fixture: assistant `session_message` rows carry an
+    empty inline `content` and parts live in `session_part` keyed by
+    `message_id`/`ordinal`. Existing inline `_make_db` fixtures stay
+    unchanged."""
+    con = sqlite3.connect(path)
+    con.execute(
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT,"
+        " title TEXT, agent TEXT, directory TEXT, model TEXT, cost REAL,"
+        " tokens_input INTEGER, tokens_output INTEGER, time_created INTEGER,"
+        " time_updated INTEGER, time_idle INTEGER, idle_outcome TEXT)")
+    con.execute(
+        "CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT,"
+        " type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER,"
+        " data TEXT)")
+    con.execute(
+        "CREATE TABLE session_part (message_id TEXT, session_id TEXT,"
+        " ordinal INTEGER, type TEXT, call_id TEXT, time_created INTEGER,"
+        " time_updated INTEGER, data TEXT)")
+    for s in sessions:
+        con.execute(
+            "INSERT INTO session_v2 (id, parent_id, title, agent, directory,"
+            " time_created, time_updated) VALUES (?,?,?,?,?,?,?)",
+            (s["id"], s.get("parent_id"), s.get("title", ""), s.get("agent"),
+             s.get("directory", "/tmp/repo"), s.get("time_created", T0),
+             s.get("time_updated", T0)))
+    for m in messages:
+        data = dict(m.get("data") or {})
+        if m.get("role", "assistant") == "assistant":
+            data.setdefault("content", [])
+        if m.get("finish"):
+            data["finish"] = m["finish"]
+        con.execute(
+            "INSERT INTO session_message (id, session_id, type, seq,"
+            " time_created, time_updated, data) VALUES (?,?,?,?,?,?,?)",
+            (m["id"], m["session_id"], m.get("role", "assistant"),
+             m.get("seq", 1), m.get("time_created", T0),
+             m.get("time_updated", T0), json.dumps(data)))
+    for p in parts:
+        data = p["data"]
+        con.execute(
+            "INSERT INTO session_part (message_id, session_id, ordinal, type,"
+            " call_id, time_created, time_updated, data)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            (p["message_id"], p["session_id"], p.get("ordinal", 0),
+             data.get("type") or p.get("type") or "", p.get("call_id"),
+             p.get("time_created", T0), p.get("time_updated", T0),
+             json.dumps(data)))
+    con.commit()
+    con.close()
+
+
 def _result_session(sid, parent_id, text, created=T0, title="Review PR 9",
                    agent="reviewer", make_result=True, terminal=True):
     """A child session with one assistant message + its result text part.
@@ -1338,6 +1390,185 @@ def test_default_watermark_is_reported_and_scopes_cli():
         assert scan["watermark_ms"] == watermark_ms, scan
         assert {n["id"] for n in scan["nodes"]} == {"root", "health1"}, \
             {n["id"] for n in scan["nodes"]}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+# --- RM-054 re-plan: current V2 2.4.2 normalized storage rows -----------------
+
+def test_session_part_guard_patterns_live_shape():
+    """AC4: guard result/permission/lifecycle classification consumes
+    normalized session_part rows — an unfinished child denied latest yields
+    permission-auto-reject with the path and no shadow empty-result, a quiet
+    empty child still yields empty-result, and a quiet completed read+text
+    child yields neither empty-result nor stalled."""
+    g = _load_guard()
+    work = tempfile.mkdtemp(prefix="guard-norm-patterns-")
+    try:
+        dbp = os.path.join(work, "opencode.db")
+        root = {"id": "root", "parent_id": None, "title": "orchestrator",
+                "time_created": T0, "time_updated": T0}
+        sessions = [
+            {"id": "denied1", "parent_id": "root", "title": "denied review",
+             "agent": "reviewer", "time_created": T0 + 790_000,
+             "time_updated": T0 + 790_000},
+            {"id": "empty1", "parent_id": "root", "title": "empty review",
+             "agent": "reviewer", "time_created": T0,
+             "time_updated": T0 + 600},
+            {"id": "done1", "parent_id": "root", "title": "done review",
+             "agent": "reviewer", "time_created": T0 + 120_000,
+             "time_updated": T0 + 120_600},
+        ]
+        messages = [
+            {"id": "denied1-m1", "session_id": "denied1", "role": "assistant",
+             "seq": 1, "time_created": T0 + 790_000,
+             "time_updated": T0 + 790_000},
+            {"id": "empty1-m1", "session_id": "empty1", "role": "assistant",
+             "seq": 1, "time_created": T0 + 100, "time_updated": T0 + 600},
+            {"id": "done1-m1", "session_id": "done1", "role": "assistant",
+             "seq": 1, "time_created": T0 + 120_100,
+             "time_updated": T0 + 120_600, "finish": "stop"},
+        ]
+        denial_state = {
+            "status": "error",
+            "input": {"path": "/etc/secret"},
+            "error": {"type": "permission",
+                      "message": "permission requested: external_directory"
+                                 " (/etc/secret); auto-rejecting"},
+        }
+        parts = [
+            {"message_id": "denied1-m1", "session_id": "denied1",
+             "ordinal": 0, "time_created": T0 + 790_100,
+             "time_updated": T0 + 790_100,
+             "data": {"type": "reasoning", "text": "about to read"}},
+            {"message_id": "denied1-m1", "session_id": "denied1",
+             "ordinal": 1, "time_created": T0 + 790_200,
+             "time_updated": T0 + 790_200,
+             "data": {"type": "tool", "name": "read",
+                      "state": denial_state}},
+            {"message_id": "empty1-m1", "session_id": "empty1",
+             "ordinal": 0, "time_created": T0 + 500,
+             "time_updated": T0 + 600,
+             "data": {"type": "reasoning", "text": "still thinking"}},
+            {"message_id": "done1-m1", "session_id": "done1",
+             "ordinal": 0, "time_created": T0 + 120_200,
+             "time_updated": T0 + 120_300, "call_id": "call_read",
+             "data": {"type": "tool", "name": "read",
+                      "state": {"status": "completed",
+                                "input": {"path":
+                                          "/repo/docs/roadmap-detail/RM-054.md"}}}},
+            {"message_id": "done1-m1", "session_id": "done1",
+             "ordinal": 1, "time_created": T0 + 120_400,
+             "time_updated": T0 + 120_500,
+             "data": {"type": "text", "text": "final answer"}},
+        ]
+        _make_normalized_db(dbp, [root] + sessions, messages, parts)
+        con = g.connect(dbp)
+        try:
+            lib = {
+                sid: [d.get("type")
+                      for _ms, d in g._load_parts(con, sid)]
+                for sid in ("denied1", "empty1", "done1")
+            }
+        finally:
+            con.close()
+        assert "tool" in lib["denied1"], \
+            f"denied1 normalized tool row not exposed: {lib['denied1']}"
+        assert "reasoning" in lib["empty1"], \
+            f"empty1 normalized reasoning row not exposed: {lib['empty1']}"
+        assert {"tool", "text"} <= set(lib["done1"]), \
+            f"done1 normalized tool/text rows not exposed: {lib['done1']}"
+        now = T0 / 1000 + 800  # denied ~10s recent; empty/done quiet; root <45m
+        hits = _scan(g, dbp, "root", stall_seconds=240, call_seconds=300,
+                     now=now)
+        perm = _hits(hits, "permission-auto-reject")
+        assert any("denied1" in h["sessions"] for h in perm), _patterns(hits)
+        assert any("/etc/secret" in str(h.get("evidence", "")) for h in perm), perm
+        empty = _hits(hits, "empty-result")
+        empty_ids = {sid for h in empty for sid in h["sessions"]}
+        assert "empty1" in empty_ids, _patterns(hits)
+        assert "denied1" not in empty_ids, empty
+        assert "done1" not in empty_ids, empty
+        stalled_ids = {sid for h in _hits(hits, "stalled")
+                       for sid in h["sessions"]}
+        assert "done1" not in stalled_ids, _patterns(hits)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def test_session_part_guard_wave_live_shape():
+    """AC4/AC6: a normalized old 3/5-empty wave before the watermark is
+    excluded while a new 3/5-empty wave beginning exactly at the inclusive
+    watermark yields one wave-failure naming only its three failed children;
+    the ancient root yields no root-age budget hit inside the 45-minute
+    supervised window."""
+    g = _load_guard()
+    work = tempfile.mkdtemp(prefix="guard-norm-wave-")
+    try:
+        dbp = os.path.join(work, "opencode.db")
+        root = {"id": "root", "parent_id": None, "title": "orchestrator",
+                "time_created": T0, "time_updated": T0}
+        sessions, messages, parts = [], [], []
+
+        def add_wave(prefix, base):
+            for i in range(5):
+                sid = f"{prefix}{i}"
+                created = base + i * 1000
+                failed = i < 3
+                sessions.append({
+                    "id": sid, "parent_id": "root",
+                    "title": f"Review PR {prefix}{i}", "agent": "reviewer",
+                    "time_created": created, "time_updated": created + 900})
+                messages.append({
+                    "id": f"{sid}-m1", "session_id": sid,
+                    "role": "assistant", "seq": 1,
+                    "time_created": created + 200,
+                    "time_updated": created + 900,
+                    "finish": None if failed else "stop"})
+                if failed:
+                    parts.append({
+                        "message_id": f"{sid}-m1", "session_id": sid,
+                        "ordinal": 0, "time_created": created + 300,
+                        "time_updated": created + 300,
+                        "data": {"type": "tool", "name": "read",
+                                 "state": {"status": "completed",
+                                           "input": {"path": "/repo/x"}}}})
+                else:
+                    parts.append({
+                        "message_id": f"{sid}-m1", "session_id": sid,
+                        "ordinal": 0, "time_created": created + 300,
+                        "time_updated": created + 300,
+                        "data": {"type": "text",
+                                 "text": "## Findings\nok\n"
+                                         "## Recommendation\nmerge"}})
+
+        add_wave("old", T0)
+        watermark = T0 + 60 * 60 * 1000
+        add_wave("new", watermark)
+        _make_normalized_db(dbp, [root] + sessions, messages, parts)
+        con = g.connect(dbp)
+        try:
+            new0_types = [d.get("type")
+                          for _ms, d in g._load_parts(con, "new0")]
+            new3_types = [d.get("type")
+                          for _ms, d in g._load_parts(con, "new3")]
+        finally:
+            con.close()
+        assert "tool" in new0_types, \
+            f"normalized failed-child tool row not exposed: {new0_types}"
+        assert "text" in new3_types, \
+            f"normalized healthy-child text row not exposed: {new3_types}"
+        now = (watermark + 5000) / 1000 + 600
+        hits = _scan(g, dbp, "root", contract="council-lens", wave_ratio=0.6,
+                     watermark_ms=watermark, now=now)
+        waves = _hits(hits, "wave-failure")
+        assert len(waves) == 1, (len(waves), _patterns(hits))
+        assert waves[0]["action"] == "abort", waves[0]
+        assert set(waves[0]["sessions"]) == {"new0", "new1", "new2"}, waves[0]
+        old_ids = {f"old{i}" for i in range(5)}
+        for hit in hits:
+            assert old_ids.isdisjoint(hit["sessions"]), hit
+        assert not _hits(hits, "budget-exceeded"), _patterns(hits)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

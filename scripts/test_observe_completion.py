@@ -23,6 +23,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import types
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 REPO = os.path.dirname(HERE)
@@ -161,6 +162,78 @@ def _set_parts(path, sid, parts, updated):
     con = sqlite3.connect(path)
     con.execute("DELETE FROM session_message WHERE session_id=?", (sid,))
     _insert_messages(con, sid, parts, updated)
+    con.execute("UPDATE session_v2 SET time_updated=? WHERE id=?", (updated, sid))
+    con.commit()
+    con.close()
+
+
+def _normalized_part_rows(parts):
+    """Convert inline test part dicts to 2.4.2 `session_part` data rows."""
+    rows, finish = [], None
+    for d in parts:
+        t = (d.get("type") or "").replace("_", "-")
+        if t in ("step-finish", "step_finish"):
+            finish = "stop"
+        elif t == "tool":
+            rows.append({"type": "tool", "name": d.get("tool"),
+                         "state": d.get("state") or {}})
+        elif t == "text":
+            rows.append({"type": "text", "text": d.get("text") or ""})
+        elif t == "reasoning":
+            rows.append({"type": "reasoning", "text": d.get("text") or ""})
+    return rows, finish
+
+
+def _insert_normalized_message(con, sid, parts, updated):
+    rows, finish = _normalized_part_rows(parts)
+    data = {"content": []}
+    if finish:
+        data["finish"] = finish
+    con.execute(
+        "INSERT INTO session_message (id, session_id, type, seq, "
+        "time_created, time_updated, data) VALUES (?,?,?,?,?,?,?)",
+        (f"{sid}-m0", sid, "assistant", 1, 1000, updated, json.dumps(data)))
+    for ordinal, row in enumerate(rows):
+        con.execute(
+            "INSERT INTO session_part (message_id, session_id, ordinal, type,"
+            " call_id, time_created, time_updated, data)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            (f"{sid}-m0", sid, ordinal, row["type"], None, 1000 + ordinal,
+             updated, json.dumps(row)))
+
+
+def _make_normalized_db(path, sessions):
+    """Opt-in 2.4.2 fixture: `session_part` rows + `content == []` messages.
+    Existing inline `_make_db` fixtures and helpers stay unchanged."""
+    con = sqlite3.connect(path)
+    con.execute(
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, model TEXT, title TEXT, "
+        "agent TEXT, cost REAL, tokens_input INTEGER, tokens_output INTEGER, "
+        "time_updated INTEGER, time_created INTEGER, directory TEXT, "
+        "parent_id TEXT, time_idle INTEGER, idle_outcome TEXT)")
+    con.execute(
+        "CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, "
+        "seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT)")
+    con.execute(
+        "CREATE TABLE session_part (message_id TEXT, session_id TEXT, "
+        "ordinal INTEGER, type TEXT, call_id TEXT, time_created INTEGER, "
+        "time_updated INTEGER, data TEXT)")
+    for sid, parts, updated in sessions:
+        con.execute(
+            "INSERT INTO session_v2 (id, model, title, agent, cost, "
+            "tokens_input, tokens_output, time_updated, time_created) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (sid, None, "orchestrator", "architect", 0, 0, 0, updated, 1000))
+        _insert_normalized_message(con, sid, parts, updated)
+    con.commit()
+    con.close()
+
+
+def _set_normalized_parts(path, sid, parts, updated):
+    con = sqlite3.connect(path)
+    con.execute("DELETE FROM session_message WHERE session_id=?", (sid,))
+    con.execute("DELETE FROM session_part WHERE session_id=?", (sid,))
+    _insert_normalized_message(con, sid, parts, updated)
     con.execute("UPDATE session_v2 SET time_updated=? WHERE id=?", (updated, sid))
     con.commit()
     con.close()
@@ -765,6 +838,45 @@ def test_resumed_attempt_scopes_to_latest_start():
     assert obs.child_evidence(hb, False) is False, "old attempt's STEP must not count"
     hb["entries"].append(("2026-12-14T14:01:00Z", "DONE", "ok"))
     assert obs.classify(hb, None, 5.0, 480, False)[0] == "success"
+
+
+def test_session_part_completion_observer_live_shape():
+    """AC5: completion observation and orchestrator quiescence consume
+    normalized V2 2.4.2 rows — a finished normalized child yields
+    (True, True, False); a normalized running-tool orchestrator blocks the
+    quiescence gate until final-text/finish rows are stable across two polls."""
+    obs = _load_observe()
+    td = tempfile.mkdtemp(prefix="observe-normalized-")
+    try:
+        dbp = os.path.join(td, "opencode.db")
+        _make_normalized_db(dbp, [("ses_child", IDLE, 2000),
+                                  ("ses_orch", IN_FLIGHT, 1000)])
+        with _env({"OPENCODE_DB_PATH": dbp}):
+            con = obs.watch_agent.db()
+            try:
+                child_parts = obs.watch_agent.load_parts(con, "ses_child")
+            finally:
+                con.close()
+            child_types = [d.get("type") for _ms, d in child_parts]
+            assert "text" in child_types, \
+                f"normalized child text row not exposed: {child_types}"
+            child_cfg = types.SimpleNamespace(
+                child_session="ses_child", call_seconds=300, loop_repeats=3)
+            state = obs._child_db_state(child_cfg)
+            assert state == (True, True, False), state
+            orch_cfg = types.SimpleNamespace(
+                orchestrator_session="ses_orch", call_seconds=300,
+                loop_repeats=3)
+            qstate = {}
+            assert obs.orchestrator_quiescent(orch_cfg, qstate) is False, \
+                "normalized running tool must block the quiescence gate"
+            _set_normalized_parts(dbp, "ses_orch", IDLE, 2000)
+            assert obs.orchestrator_quiescent(orch_cfg, qstate) is False, \
+                "first stable poll records the new time_updated"
+            assert obs.orchestrator_quiescent(orch_cfg, qstate) is True, \
+                "normalized final text + finish opens the gate on the second poll"
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
 
 
 def main():

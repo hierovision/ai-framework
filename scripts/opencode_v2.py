@@ -17,8 +17,13 @@ revalidated for 2.2.7 by the canary, 2026-11-17):
   * typed API — `GET /api/session/{id}`, `GET /api/session/active`,
     `POST /api/session/{id}/agent {agent}`, `POST /api/session/{id}/prompt
     {text}`, `POST /api/session/{id}/interrupt`, `GET /api/session/{id}/log`.
-  * storage — V2 reads/writes `session_v2`, `session_message`, `session_inbox`,
-    `event`; V1 `session`/`message`/`part` are migration sources.
+  * storage — V2 reads/writes `session_v2`, `session_message`, `session_part`,
+    `session_inbox`, `event`; V1 `session`/`message`/`part` are migration
+    sources. Read-only probe (2026-12-17, 2.4.2): assistant
+    `session_message.data.content` is `[]` and blocks live in `session_part`
+    keyed by `message_id`/`ordinal`; `load_parts()`/`result_text()` read the
+    normalized rows per message and fall back to inline `content` only when a
+    message has none.
   * permissions — ordered `{action, resource, effect}` rules; last matching
     rule wins; `external_directory` defaults to allow, so a deny-first rule
     followed by explicit `<abs>/**` allows is the grant mechanism.
@@ -563,15 +568,74 @@ def idle_state(sess):
     return idle, outcome
 
 
+def _normalized_message_parts(con, message_id):
+    """`session_part` rows for one message ordered by ordinal (2.4.2).
+
+    Returns None when the DB has no `session_part` table (legacy schema),
+    otherwise a list of rows (possibly empty, meaning this message has no
+    normalized rows and the caller falls back to its inline `content`).
+    """
+    if not table_exists(con, "session_part"):
+        return None
+    part_cols = columns(con, "session_part")
+    if not part_cols:
+        return None
+    updated_expr = ("time_updated" if "time_updated" in part_cols
+                    else "NULL AS time_updated")
+    try:
+        cur = con.cursor()
+        cur.execute(
+            f"SELECT type, time_created, {updated_expr}, data"
+            " FROM session_part WHERE message_id=? ORDER BY ordinal",
+            (message_id,))
+        return cur.fetchall()
+    except sqlite3.Error:
+        return None
+
+
+def _normalize_part_row(row):
+    """Map one `session_part` row to `(time_created_ms, flat_part_dict)`."""
+    try:
+        data = json.loads(row["data"]) if row["data"] else {}
+    except (TypeError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    btype = (data.get("type") or row["type"] or "").replace("_", "-")
+    if btype == "tool":
+        part = {
+            "type": "tool",
+            "tool": data.get("name") or data.get("tool") or "?",
+            "state": data.get("state") or {},
+        }
+    elif btype == "text":
+        part = {"type": "text", "text": data.get("text") or ""}
+    elif btype in ("reasoning", "thinking"):
+        part = {"type": "reasoning", "text": data.get("text") or ""}
+    else:
+        part = {"type": btype or "unknown"}
+    updated = row["time_updated"]
+    if updated is not None:
+        part["_time_updated"] = updated
+    return row["time_created"], part
+
+
 def load_parts(con, sid):
     """Flat `[(time_created_ms, data_dict), ...]` view of V2 messages.
 
-    `session_message.data` carries the message payload; assistant `content`
-    blocks (reasoning/text/tool) are flattened into the V1-analogue part
-    shape the watchdog/guard analyses already understand. Message-level
-    `finish` becomes a `step-finish` marker. A message without `finish` is
-    only open when it is the LAST assistant message; earlier messages are
-    implicitly complete (V2 writes them before the next message starts).
+    Current 2.4.2 assistant messages keep their blocks in `session_part`
+    (keyed by `message_id`/`ordinal`, with `content == []` inline); legacy
+    messages keep them in `session_message.data.content`. The selection is
+    per message: a message with normalized rows uses only those rows (never
+    both), otherwise it falls back to its inline `content`. Normalized tool
+    rows map `data.name` to the flat `tool` field and keep the complete
+    `state`; each normalized part uses its own `time_created` and carries its
+    own `time_updated` as `_time_updated`. Message-level `finish` becomes a
+    `step-finish` marker; a message without `finish` is only open when it is
+    the LAST assistant message; earlier messages are implicitly complete (V2
+    writes them before the next message starts). Legacy DBs with no
+    `session_part` table or no `time_updated` column degrade to inline
+    content and creation-time ages.
     """
     if con is None:
         return []
@@ -603,28 +667,33 @@ def load_parts(con, sid):
         updated = row["time_updated"]
         mtype = row["type"]
         if mtype == "assistant":
-            content = data.get("content")
-            if isinstance(content, list):
-                for block in content:
-                    if not isinstance(block, dict):
-                        continue
-                    btype = (block.get("type") or "").replace("_", "-")
-                    if btype == "tool":
-                        part = {
-                            "type": "tool",
-                            "tool": block.get("name") or block.get("tool") or "?",
-                            "state": block.get("state") or {},
-                        }
-                    elif btype == "text":
-                        part = {"type": "text", "text": block.get("text") or ""}
-                    elif btype in ("reasoning", "thinking"):
-                        part = {"type": "reasoning",
-                                "text": block.get("text") or ""}
-                    else:
-                        part = {"type": btype or "unknown"}
-                    if updated is not None:
-                        part["_time_updated"] = updated
-                    out.append((ms, part))
+            normalized = _normalized_message_parts(con, row["id"])
+            if normalized:
+                for part_row in normalized:
+                    out.append(_normalize_part_row(part_row))
+            else:
+                content = data.get("content")
+                if isinstance(content, list):
+                    for block in content:
+                        if not isinstance(block, dict):
+                            continue
+                        btype = (block.get("type") or "").replace("_", "-")
+                        if btype == "tool":
+                            part = {
+                                "type": "tool",
+                                "tool": block.get("name") or block.get("tool") or "?",
+                                "state": block.get("state") or {},
+                            }
+                        elif btype == "text":
+                            part = {"type": "text", "text": block.get("text") or ""}
+                        elif btype in ("reasoning", "thinking"):
+                            part = {"type": "reasoning",
+                                    "text": block.get("text") or ""}
+                        else:
+                            part = {"type": btype or "unknown"}
+                        if updated is not None:
+                            part["_time_updated"] = updated
+                        out.append((ms, part))
             finished = bool(data.get("finish")) or i != last_assistant
             marker = {"type": "step-finish" if finished else "step-start"}
             if updated is not None:
@@ -657,28 +726,40 @@ def message_count(con, sid):
 
 
 def result_text(con, sid):
-    """Final assistant text (concatenated text blocks of the last assistant
-    message), or "" when there is none."""
+    """Final assistant text (non-empty text blocks of the last assistant
+    message — from normalized `session_part` rows when that message has them,
+    else legacy inline `content` — joined in ordinal order), or "" when none."""
     if con is None:
         return ""
     cur = con.cursor()
     try:
         cur.execute(
-            "SELECT data FROM session_message WHERE session_id=?"
+            "SELECT id, data FROM session_message WHERE session_id=?"
             " AND type='assistant' ORDER BY seq", (sid,))
+        rows = cur.fetchall()
     except sqlite3.Error:
         return ""
+    if not rows:
+        return ""
+    row = rows[-1]
+    try:
+        data = json.loads(row["data"]) if row["data"] else {}
+    except (TypeError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
     texts = []
-    for (raw,) in cur.fetchall():
-        try:
-            data = json.loads(raw) if raw else {}
-        except (TypeError, ValueError):
-            continue
-        content = data.get("content") if isinstance(data, dict) else None
-        if not isinstance(content, list):
-            continue
-        texts = [b.get("text") or "" for b in content
-                 if isinstance(b, dict) and b.get("type") == "text"]
+    normalized = _normalized_message_parts(con, row["id"])
+    if normalized:
+        for part_row in normalized:
+            _ms, part = _normalize_part_row(part_row)
+            if part.get("type") == "text":
+                texts.append(part.get("text") or "")
+    else:
+        content = data.get("content")
+        if isinstance(content, list):
+            texts = [b.get("text") or "" for b in content
+                     if isinstance(b, dict) and b.get("type") == "text"]
     return "\n".join(t for t in texts if t.strip())
 
 

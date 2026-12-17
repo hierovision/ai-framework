@@ -140,36 +140,8 @@ def enumerate_tree(con, root_id, max_depth=2):
 # --- per-node result + evidence readers --------------------------------------
 
 def result_text(con, session_id):
-    """Final assistant text from V2 `session_message`/`session_part` (empty
-    when none). V2 2.4.2 writes assistant parts to `session_part` with an
-    empty inline `content` list; fall back to that store when needed."""
-    text = v2.result_text(con, session_id)
-    if text.strip() or con is None:
-        return text
-    try:
-        cur = con.cursor()
-        cur.execute(
-            "SELECT id FROM session_message WHERE session_id=?"
-            " AND type='assistant' ORDER BY seq DESC LIMIT 1", (session_id,))
-        row = cur.fetchone()
-        if not row:
-            return ""
-        cur.execute(
-            "SELECT data FROM session_part WHERE session_id=? AND message_id=?"
-            " ORDER BY ordinal", (session_id, row[0]))
-        texts = []
-        for (raw,) in cur.fetchall():
-            try:
-                data = json.loads(raw) if raw else {}
-            except (TypeError, ValueError):
-                continue
-            if isinstance(data, dict) and data.get("type") == "text":
-                part = data.get("text") or ""
-                if part.strip():
-                    texts.append(part)
-        return "\n".join(texts)
-    except sqlite3.Error:
-        return ""
+    """Final assistant text from the shared V2 adapter (empty when none)."""
+    return v2.result_text(con, session_id)
 
 
 def _permission_denial(parts):

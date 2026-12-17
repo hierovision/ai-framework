@@ -73,6 +73,46 @@ def _db_parts(rows, sid="ses_stream"):
     return con, work
 
 
+def _normalized_db(messages, parts, sid="ses_stream"):
+    """Opt-in real-2.4.2 fixture: assistant `session_message` rows carry an
+    empty inline `content` and parts live in `session_part` keyed by
+    `message_id`/`ordinal`. Existing inline `_db_parts` fixtures stay
+    unchanged."""
+    work = tempfile.mkdtemp(prefix="watch-normalized-")
+    con = sqlite3.connect(os.path.join(work, "opencode.db"))
+    con.execute(
+        "CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT,"
+        " seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT)")
+    con.execute(
+        "CREATE TABLE session_part (message_id TEXT, session_id TEXT,"
+        " ordinal INTEGER, type TEXT, call_id TEXT, time_created INTEGER,"
+        " time_updated INTEGER, data TEXT)")
+    for m in messages:
+        data = dict(m.get("data") or {})
+        if m.get("type", "assistant") == "assistant":
+            data.setdefault("content", [])
+        if m.get("finish"):
+            data["finish"] = m["finish"]
+        con.execute(
+            "INSERT INTO session_message (id, session_id, type, seq,"
+            " time_created, time_updated, data) VALUES (?,?,?,?,?,?,?)",
+            (m["id"], m.get("session_id", sid), m.get("type", "assistant"),
+             m.get("seq", 1), m.get("time_created", 0),
+             m.get("time_updated"), json.dumps(data)))
+    for p in parts:
+        row_type = p.get("type") or (p.get("data") or {}).get("type")
+        con.execute(
+            "INSERT INTO session_part (message_id, session_id, ordinal, type,"
+            " call_id, time_created, time_updated, data)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            (p["message_id"], p.get("session_id", sid), p["ordinal"],
+             row_type, p.get("call_id"), p["time_created"],
+             p.get("time_updated"), json.dumps(p.get("data") or {})))
+    con.commit()
+    con.row_factory = sqlite3.Row
+    return con, work
+
+
 def _pinned(now):
     """Context manager pinning watch_agent's clock (age_of reads time.time)."""
     class _Pinned:
@@ -593,6 +633,186 @@ def test_protocol_reference_and_citation():
     integration = open(os.path.join(REPO, "reference/opencode-integration.md"),
                        encoding="utf-8").read()
     assert "opencode.db" in integration, "opencode-integration.md does not document the DB"
+
+
+# --- RM-054 re-plan: current V2 2.4.2 normalized storage rows -----------------
+
+def test_session_part_reader_and_result_text_live_shape():
+    """AC1/AC2: a real 2.4.2 layout (`content: []` + `session_part`
+    message_id/ordinal rows) yields the flat part view with per-part clocks,
+    complete tool state, terminal markers and final result text; legacy and
+    hybrid messages keep per-message fallback without duplication."""
+    messages = [
+        {"id": "m-user", "type": "user", "seq": 1, "time_created": 1_000,
+         "time_updated": 1_000, "data": {"text": "hello"}},
+        {"id": "m-a1", "seq": 2, "time_created": 2_000, "time_updated": 2_900},
+        {"id": "m-a2", "seq": 3, "time_created": 3_000, "time_updated": 3_900,
+         "finish": "stop"},
+        # legacy-plus-normalized mixed session: first message inline, second
+        # normalized; both must load and only the final message yields result.
+        {"id": "mx-legacy", "session_id": "ses_mixed", "seq": 1,
+         "time_created": 4_000, "time_updated": 4_500,
+         "data": {"content": [{"type": "text", "text": "legacy answer"}]},
+         "finish": "stop"},
+        {"id": "mx-norm", "session_id": "ses_mixed", "seq": 2,
+         "time_created": 5_000, "time_updated": 5_500, "finish": "stop"},
+        # same-message hybrid: inline blocks + normalized rows -> normalized
+        # rows win and the inline blocks are never duplicated.
+        {"id": "hy-one", "session_id": "ses_hybrid", "seq": 1,
+         "time_created": 6_000, "time_updated": 6_500,
+         "data": {"content": [{"type": "text", "text": "INLINE-DUPLICATE"}]},
+         "finish": "stop"},
+    ]
+    read_state = {
+        "status": "completed",
+        "input": {"path": "/repo/docs/roadmap-detail/RM-054.md"},
+        "content": [{"type": "text", "text": "line one"}],
+        "metadata": {"truncated": False, "exit": 0},
+    }
+    parts = [
+        {"message_id": "m-a1", "ordinal": 0, "time_created": 2_100,
+         "time_updated": 2_200,
+         "data": {"type": "reasoning", "text": "think"}},
+        {"message_id": "m-a1", "ordinal": 1, "time_created": 2_300,
+         "time_updated": 2_400,
+         "data": {"type": "text", "text": "earlier draft"}},
+        {"message_id": "m-a1", "ordinal": 2, "time_created": 2_500,
+         "time_updated": 2_800, "call_id": "call_read",
+         "data": {"type": "tool", "id": "call_read", "name": "read",
+                  "state": read_state}},
+        {"message_id": "m-a2", "ordinal": 0, "time_created": 3_100,
+         "time_updated": 3_200,
+         "data": {"type": "text", "text": "final"}},
+        {"message_id": "m-a2", "ordinal": 1, "time_created": 3_300,
+         "time_updated": 3_300,
+         "data": {"type": "text", "text": "   "}},
+        {"message_id": "m-a2", "ordinal": 2, "time_created": 3_400,
+         "time_updated": 3_500,
+         "data": {"type": "text", "text": "answer"}},
+        {"message_id": "mx-norm", "session_id": "ses_mixed", "ordinal": 0,
+         "time_created": 5_100, "time_updated": 5_200,
+         "data": {"type": "text", "text": "normalized answer"}},
+        {"message_id": "hy-one", "session_id": "ses_hybrid", "ordinal": 0,
+         "time_created": 6_100, "time_updated": 6_200,
+         "data": {"type": "text", "text": "normalized wins"}},
+    ]
+    con, work = _normalized_db(messages, parts)
+    try:
+        loaded = watch.load_parts(con, "ses_stream")
+        shape = [(ms, d.get("type")) for ms, d in loaded]
+        assert shape == [
+            (1_000, "message"),
+            (2_100, "reasoning"), (2_300, "text"), (2_500, "tool"),
+            (2_900, "step-finish"),
+            (3_100, "text"), (3_300, "text"), (3_400, "text"),
+            (3_900, "step-finish"),
+        ], f"normalized session_part parts missing/out of order: {shape}"
+        assert [loaded[i][0] for i in (1, 2, 3)] == [2_100, 2_300, 2_500], loaded
+        assert loaded[1][1]["_time_updated"] == 2_200, loaded[1]
+        assert loaded[2][1]["_time_updated"] == 2_400, loaded[2]
+        assert loaded[2][1]["text"] == "earlier draft", loaded[2]
+        tool_part = loaded[3][1]
+        assert tool_part["tool"] == "read", tool_part
+        assert tool_part["state"] == read_state, tool_part["state"]
+        assert tool_part["_time_updated"] == 2_800, tool_part
+        assert loaded[4][1]["type"] == "step-finish", loaded[4]
+        assert loaded[-1][1]["type"] == "step-finish", loaded[-1]
+        # final assistant message's non-empty text blocks, ordinal order
+        assert watch.v2.result_text(con, "ses_stream") == "final\nanswer", \
+            watch.v2.result_text(con, "ses_stream")
+        an = watch.analyze_session(None, loaded, call_seconds=300,
+                                   loop_repeats=3)
+        assert watch.has_terminal_result(loaded, an["running"]) is True, an
+        assert an["has_result"] is True and an["running"] == [], an
+
+        # AC2: legacy-plus-normalized mixed session and same-message hybrid
+        mixed = watch.load_parts(con, "ses_mixed")
+        mixed_texts = [d.get("text") for _ms, d in mixed
+                       if d.get("type") == "text"]
+        assert mixed_texts == ["legacy answer", "normalized answer"], mixed
+        assert watch.v2.result_text(con, "ses_mixed") == "normalized answer", \
+            watch.v2.result_text(con, "ses_mixed")
+        hybrid = watch.load_parts(con, "ses_hybrid")
+        hybrid_texts = [d.get("text") for _ms, d in hybrid
+                        if d.get("type") == "text"]
+        assert hybrid_texts == ["normalized wins"], \
+            f"hybrid message duplicated inline content: {hybrid_texts}"
+        assert watch.v2.result_text(con, "ses_hybrid") == "normalized wins", \
+            watch.v2.result_text(con, "ses_hybrid")
+    finally:
+        con.close()
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def test_session_part_watchdog_analysis_live_shape():
+    """AC3: watchdog analyses consume normalized session_part rows — tool
+    counts/targets, identical-call loop, inter-tool gap, part change clock,
+    STALLED/DEAD without a terminal result, and post-completion OK."""
+    def tool_part(ordinal, created, updated, command):
+        return {"message_id": "m-rep", "ordinal": ordinal,
+                "time_created": created, "time_updated": updated,
+                "data": {"type": "tool", "name": "shell",
+                         "state": {"status": "completed",
+                                   "input": {"command": command}}}}
+
+    messages = [
+        {"id": "m-rep", "seq": 1, "time_created": 1_000,
+         "time_updated": 3_000, "finish": "stop"},
+        {"id": "m-done", "session_id": "ses_done", "seq": 1,
+         "time_created": 20_000, "time_updated": 21_000, "finish": "stop"},
+    ]
+    parts = [
+        tool_part(0, 1_000, 1_000, "echo hi"),
+        tool_part(1, 2_000, 2_000, "echo hi"),
+        tool_part(2, 3_000, 4_000, "echo hi"),
+        tool_part(3, 10_000, 12_000, "echo done"),
+        {"message_id": "m-done", "session_id": "ses_done", "ordinal": 0,
+         "time_created": 20_100, "time_updated": 20_500,
+         "data": {"type": "text", "text": "final answer"}},
+    ]
+    con, work = _normalized_db(messages, parts)
+    try:
+        loaded = watch.load_parts(con, "ses_stream")
+        types_seen = [d.get("type") for _ms, d in loaded]
+        assert types_seen.count("tool") == 4, \
+            f"normalized session_part tool rows not exposed: {types_seen}"
+        an = watch.analyze_session(None, loaded, call_seconds=1,
+                                   loop_repeats=3)
+        assert an["tools"] == {"shell": 4}, an["tools"]
+        assert an["targets"].get("shell:echo hi") == 3, an["targets"]
+        assert any(k == "shell:echo hi" and v >= 3
+                   for k, v in an["loops"]), an["loops"]
+        assert any(name == "shell" and abs(gap - 7.0) < 1e-6
+                   and target == "echo hi"
+                   for name, gap, target in an["blocking_waits"]), \
+            an["blocking_waits"]
+        assert an["last_change_ms"] == 12_000, an["last_change_ms"]
+        assert watch.has_terminal_result(loaded, an["running"]) is False, an
+        with _pinned(12_000 / 1000 + 300):
+            stalled, why = watch.verdict(None, an, stall_seconds=240,
+                                         call_seconds=1)
+            assert stalled == "STALLED", (stalled, why)
+        with _pinned(12_000 / 1000 + 600):
+            dead, why = watch.verdict(None, an, stall_seconds=240,
+                                      call_seconds=1)
+            assert dead == "DEAD", (dead, why)
+
+        done_parts = watch.load_parts(con, "ses_done")
+        done_types = [d.get("type") for _ms, d in done_parts]
+        assert "text" in done_types and "step-finish" in done_types, done_types
+        done_an = watch.analyze_session(None, done_parts, call_seconds=300,
+                                        loop_repeats=3)
+        assert watch.has_terminal_result(done_parts, done_an["running"]) is True, \
+            done_an
+        assert done_an["has_result"] is True, done_an
+        assert done_an["running"] == [], done_an["running"]
+        with _pinned(21_000 / 1000 + 600):
+            ok, why = watch.verdict(None, done_an, stall_seconds=240,
+                                    call_seconds=300)
+            assert ok == "OK", (ok, why)
+    finally:
+        con.close()
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def main():
