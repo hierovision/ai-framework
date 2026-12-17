@@ -264,16 +264,33 @@ and the exact repair command, and are read-only (no state writes).
 - Path resolution: `OPENCODE_DB_PATH` (test override) > `OPENCODE_DB` >
   `opencode debug paths db` / the vendor location
   (`~/.local/share/opencode/opencode.db`).
-- V2 reads/writes `session_v2`, `session_message`, `session_inbox`, `event`;
-  V1 `session`/`message`/`part` are migration sources only.
+- V2 reads/writes `session_v2`, `session_message`, `session_part`,
+  `session_inbox`, `event`; V1 `session`/`message`/`part` are migration
+  sources only.
 - `session_v2` columns used here: `id`, `project_id`, `parent_id`, `title`,
   `directory`, `agent`, `model` (JSON `{providerID,id,variant}`), `cost`,
   `tokens_input`, `tokens_output`, `time_created`, `time_updated`,
   `time_idle`, `idle_outcome`.
 - `session_message` columns: `id`, `session_id`, `type`
   (`user|assistant|system|synthetic|idle|compaction`), `seq`, `time_created`,
-  `time_updated`, `data` (assistant content blocks: `reasoning`, `text`,
-  `tool` with `name`/`state`; message-level `finish`).
+  `time_updated`, `data` (legacy assistant `content` blocks — `reasoning`,
+  `text`, `tool` with `name`/`state` — plus message-level `finish`). On
+  current 2.4.2 rows assistant `content` is `[]` and the blocks live in
+  `session_part`.
+- **Normalized assistant parts (read-only probe 2026-12-17, opencode
+  2.4.2).** `session_part` columns: `message_id`, `session_id`, `ordinal`,
+  `type`, `call_id`, `time_created`, `time_updated`, `data` (observed row
+  types: `reasoning`, `text`, `tool`). `scripts/opencode_v2.py`
+  treats normalized rows as authoritative per message: a message with
+  `session_part` rows uses those ordered by `ordinal` and ignores its inline
+  `content` (so a hybrid message never duplicates blocks); a message without
+  them falls back to legacy inline `content`. Normalized tool `data.name`
+  becomes the flat `tool` field and the complete `state` survives; each part
+  uses its own `time_created` and carries its own `time_updated` as
+  `_time_updated`; message-level `finish` still supplies the terminal
+  `step-finish` marker. Legacy DBs without `session_part` or without a
+  `time_updated` column degrade to inline content and creation-time ages.
+  All DB access stays `file:…?mode=ro`; no live storage write occurred.
 - Completion/idleness: `session_v2.time_idle` + `idle_outcome` when present
   (migrated rows may carry NULL — degrade to the assistant-message terminal
   marker). `time_idle` is the idle clock, not a per-token clock.

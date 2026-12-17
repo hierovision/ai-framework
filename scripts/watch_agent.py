@@ -155,7 +155,8 @@ def find_session(con, sid=None, title=None, parent=None, cwd=None):
 
 
 def load_parts(con, sid):
-    """The flat [(time_created_ms, data), ...] view from V2 `session_message`."""
+    """The flat [(time_created_ms, data), ...] view from the shared V2
+    `session_message`/`session_part` storage reader."""
     return v2.load_parts(con, sid)
 
 

@@ -6,6 +6,7 @@ One test per acceptance criterion AC1–AC10 (AC11–AC13 are docs/CI/smoke
 checks outside this suite). Run: python3 scripts/test_session_guard.py
 """
 import importlib.util
+import inspect
 import json
 import os
 import shutil
@@ -91,6 +92,58 @@ def _make_db(path, sessions, messages=(), parts=()):
             (m["id"], m["session_id"], m.get("role", "assistant"), seq,
              m.get("time_created", T0), m.get("time_updated", T0),
              json.dumps(by_message.get(m["id"], {"content": []}))))
+    con.commit()
+    con.close()
+
+
+def _make_normalized_db(path, sessions, messages=(), parts=()):
+    """Opt-in real-2.4.2 fixture: assistant `session_message` rows carry an
+    empty inline `content` and parts live in `session_part` keyed by
+    `message_id`/`ordinal`. Existing inline `_make_db` fixtures stay
+    unchanged."""
+    con = sqlite3.connect(path)
+    con.execute(
+        "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT,"
+        " title TEXT, agent TEXT, directory TEXT, model TEXT, cost REAL,"
+        " tokens_input INTEGER, tokens_output INTEGER, time_created INTEGER,"
+        " time_updated INTEGER, time_idle INTEGER, idle_outcome TEXT)")
+    con.execute(
+        "CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT,"
+        " type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER,"
+        " data TEXT)")
+    con.execute(
+        "CREATE TABLE session_part (message_id TEXT, session_id TEXT,"
+        " ordinal INTEGER, type TEXT, call_id TEXT, time_created INTEGER,"
+        " time_updated INTEGER, data TEXT)")
+    for s in sessions:
+        con.execute(
+            "INSERT INTO session_v2 (id, parent_id, title, agent, directory,"
+            " time_created, time_updated) VALUES (?,?,?,?,?,?,?)",
+            (s["id"], s.get("parent_id"), s.get("title", ""), s.get("agent"),
+             s.get("directory", "/tmp/repo"), s.get("time_created", T0),
+             s.get("time_updated", T0)))
+    for m in messages:
+        data = dict(m.get("data") or {})
+        if m.get("role", "assistant") == "assistant":
+            data.setdefault("content", [])
+        if m.get("finish"):
+            data["finish"] = m["finish"]
+        con.execute(
+            "INSERT INTO session_message (id, session_id, type, seq,"
+            " time_created, time_updated, data) VALUES (?,?,?,?,?,?,?)",
+            (m["id"], m["session_id"], m.get("role", "assistant"),
+             m.get("seq", 1), m.get("time_created", T0),
+             m.get("time_updated", T0), json.dumps(data)))
+    for p in parts:
+        data = p["data"]
+        con.execute(
+            "INSERT INTO session_part (message_id, session_id, ordinal, type,"
+            " call_id, time_created, time_updated, data)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            (p["message_id"], p["session_id"], p.get("ordinal", 0),
+             data.get("type") or p.get("type") or "", p.get("call_id"),
+             p.get("time_created", T0), p.get("time_updated", T0),
+             json.dumps(data)))
     con.commit()
     con.close()
 
@@ -434,6 +487,7 @@ def test_abort_mechanics_wrap():
         proc = subprocess.Popen(
             [sys.executable, GUARD, "--root", "root", "--watch", "1",
              "--retry-cap", "2", "--retry-window-min", "30",
+             "--watermark-ms", str(T0),
              "--sentinel", sentinel, "--logs-dir", logs_dir, "--json",
              "--fixed-now", str(fixed_now), "--db", dbp,
              # leader + a grandchild in the same process group: a plain
@@ -504,7 +558,8 @@ def test_observe_mode_safety():
         # budget abort-class, observe mode: no kill authority
         r = subprocess.run(
             [sys.executable, GUARD, "--root", "root", "--once",
-             "--budget-minutes", "45", "--sentinel", sentinel,
+             "--budget-minutes", "45", "--watermark-ms", str(T0),
+             "--sentinel", sentinel,
              "--logs-dir", logs_dir, "--json",
              "--fixed-now", str(now), "--db", dbp],
             capture_output=True, text=True, timeout=30)
@@ -516,7 +571,8 @@ def test_observe_mode_safety():
         sentinel2 = os.path.join(work, "ABORT2.root")
         r2 = subprocess.run(
             [sys.executable, GUARD, "--root", "root", "--once",
-             "--budget-minutes", "45", "--sentinel", sentinel2,
+             "--budget-minutes", "45", "--watermark-ms", str(T0),
+             "--sentinel", sentinel2,
              "--logs-dir", logs_dir, "--fixed-now", str(now), "--db", dbp,
              "--kill-root", "--root-pid", str(victim.pid)],
             capture_output=True, text=True, timeout=30)
@@ -703,6 +759,7 @@ def test_observe_watch_rescans():
         proc = subprocess.Popen(
             [sys.executable, GUARD, "--root", "root", "--watch", "1",
              "--budget-minutes", "0",  # warn-only tree: no abort-class pattern
+             "--watermark-ms", str(T0),
              "--db", dbp, "--json"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         time.sleep(2.5)  # >= 2 scans at 1s cadence
@@ -1152,6 +1209,368 @@ def test_control_interrupt_is_a_typed_call_without_kill_authority():
         assert "guard-only" in guard.CONTROL["guard.kill"]
     finally:
         shutil.rmtree(td, ignore_errors=True)
+
+
+# --- RM-054: per-wave watermark scope, budget origin, CLI default -------------
+
+def _wave_session(prefix, idx, parent, created, failed):
+    text = None if failed else "## Findings\nok\n## Recommendation\nmerge"
+    return _result_session(f"{prefix}{idx}", parent, text=text,
+                           created=created, title=f"Review PR {idx}",
+                           agent="reviewer")
+
+
+def test_watermark_ignores_historical_wave_failure():
+    """AC1 (RM-054): a historical 3/5-empty wave before the watermark is out
+    of scope — no old-child hit, no historical wave-failure, no root-age
+    budget-exceeded — while a later healthy wave is supervised cleanly."""
+    g = _load_guard()
+    params = inspect.signature(g.detect_patterns).parameters
+    assert "watermark_ms" in params, \
+        "detect_patterns missing watermark_ms (RM-054) — no per-wave scope"
+    work = tempfile.mkdtemp(prefix="guard-wm-hist-")
+    try:
+        dbp = os.path.join(work, "opencode.db")
+        root = {"id": "root", "parent_id": None, "title": "orchestrator",
+                "time_created": T0, "time_updated": T0}
+        sessions, messages, parts = [], [], []
+        old_ids = set()
+        for i in range(5):
+            s, m, p = _wave_session("old", i, "root", T0 + i * 2000, i < 3)
+            sessions += s
+            messages += m
+            parts += p
+            old_ids.add(f"old{i}")
+        watermark = T0 + 60 * 60 * 1000  # 60 min after the ancient root
+        for i in range(2):
+            s, m, p = _wave_session(
+                "new", i, "root", watermark + 60_000 + i * 1000, False)
+            sessions += s
+            messages += m
+            parts += p
+        _make_db(dbp, [root] + sessions, messages, parts)
+        now = (watermark + 120_000) / 1000
+        hits = _scan(g, dbp, "root", contract="council-lens", wave_ratio=0.6,
+                     watermark_ms=watermark, now=now)
+        assert not _hits(hits, "wave-failure"), _patterns(hits)
+        assert not _hits(hits, "budget-exceeded"), _patterns(hits)
+        for h in hits:
+            assert old_ids.isdisjoint(h["sessions"]), h
+            assert not any(oid in str(h.get("evidence", ""))
+                           for oid in old_ids), h
+        assert hits == [], _patterns(hits)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def test_watermark_retains_current_wave_failure():
+    """AC2 (RM-054): the watermark is inclusive — a new 3/5-empty wave whose
+    first child has time_created == watermark_ms fires exactly one
+    wave-failure naming only new children; no old child appears in any hit."""
+    g = _load_guard()
+    params = inspect.signature(g.detect_patterns).parameters
+    assert "watermark_ms" in params, \
+        "detect_patterns missing watermark_ms (RM-054) — no per-wave scope"
+    work = tempfile.mkdtemp(prefix="guard-wm-cur-")
+    try:
+        dbp = os.path.join(work, "opencode.db")
+        root = {"id": "root", "parent_id": None, "title": "orchestrator",
+                "time_created": T0, "time_updated": T0}
+        sessions, messages, parts = [], [], []
+        old_ids = set()
+        for i in range(5):
+            s, m, p = _wave_session("old", i, "root", T0 + i * 2000, i < 3)
+            sessions += s
+            messages += m
+            parts += p
+            old_ids.add(f"old{i}")
+        watermark = T0 + 60 * 60 * 1000
+        new_failed = set()
+        for i in range(5):
+            failed = i < 3
+            s, m, p = _wave_session(
+                "new", i, "root", watermark + i * 1000, failed)
+            sessions += s
+            messages += m
+            parts += p
+            if failed:
+                new_failed.add(f"new{i}")
+        _make_db(dbp, [root] + sessions, messages, parts)
+        now = (watermark + 5000) / 1000 + 600
+        hits = _scan(g, dbp, "root", contract="council-lens", wave_ratio=0.6,
+                     watermark_ms=watermark, now=now)
+        waves = _hits(hits, "wave-failure")
+        assert len(waves) == 1, (len(waves), _patterns(hits))
+        assert waves[0]["action"] == "abort", waves[0]
+        assert set(waves[0]["sessions"]) == new_failed, waves[0]
+        for h in hits:
+            assert old_ids.isdisjoint(h["sessions"]), h
+            assert not any(oid in str(h.get("evidence", ""))
+                           for oid in old_ids), h
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def test_long_lived_root_uses_wave_budget():
+    """AC4 (RM-054): the budget origin is watermark_ms — an ancient root
+    (7,388 min old at the watermark) with a 10-min supervised window is clean,
+    a 46-min window yields one abort-class budget-exceeded whose evidence says
+    `supervised window 46min`, and --budget-minutes 0 disables the hit."""
+    g = _load_guard()
+    params = inspect.signature(g.detect_patterns).parameters
+    assert "watermark_ms" in params, \
+        "detect_patterns missing watermark_ms (RM-054) — no wave budget origin"
+    work = tempfile.mkdtemp(prefix="guard-wm-budget-")
+    try:
+        dbp = os.path.join(work, "opencode.db")
+        root = {"id": "root", "parent_id": None, "title": "orchestrator",
+                "time_created": T0, "time_updated": T0}
+        _make_db(dbp, [root])
+        watermark = T0 + 7388 * 60 * 1000
+        clean_now = (watermark + 10 * 60 * 1000) / 1000
+        clean = _scan(g, dbp, "root", budget_minutes=45,
+                      watermark_ms=watermark, now=clean_now)
+        assert not _hits(clean, "budget-exceeded"), _patterns(clean)
+        over_now = (watermark + 46 * 60 * 1000) / 1000
+        over = _scan(g, dbp, "root", budget_minutes=45,
+                     watermark_ms=watermark, now=over_now)
+        budget = _hits(over, "budget-exceeded")
+        assert len(budget) == 1, _patterns(over)
+        assert budget[0]["action"] == "abort", budget[0]
+        assert "supervised window 46min" in budget[0]["evidence"], budget[0]
+        off = _scan(g, dbp, "root", budget_minutes=0,
+                    watermark_ms=watermark, now=over_now)
+        assert not _hits(off, "budget-exceeded"), _patterns(off)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def test_default_watermark_is_reported_and_scopes_cli():
+    """AC3 (RM-054): production CLI default resolves one watermark at startup
+    (--fixed-now seam), reports it as top-level integer watermark_ms in --json,
+    and scopes nodes to root plus descendants created at/after it; with a
+    historical failed wave and a healthy child at fixed-now it exits 0 with
+    hits == []. Pre-fix it fails on the return code (historical abort)."""
+    work = tempfile.mkdtemp(prefix="guard-wm-cli-")
+    try:
+        dbp = os.path.join(work, "opencode.db")
+        root = {"id": "root", "parent_id": None, "title": "orchestrator",
+                "time_created": T0, "time_updated": T0}
+        sessions, messages, parts = [], [], []
+        for i in range(5):
+            s, m, p = _wave_session("old", i, "root", T0 + i * 2000, i < 3)
+            sessions += s
+            messages += m
+            parts += p
+        fixed_now = T0 / 1000 + 60 * 60  # 60 min after the ancient root
+        watermark_ms = int(fixed_now * 1000)
+        s, m, p = _result_session(
+            "health1", "root",
+            text="## Findings\nok\n## Recommendation\nmerge",
+            created=watermark_ms, title="Healthy wave child", agent="reviewer")
+        sessions += s
+        messages += m
+        parts += p
+        _make_db(dbp, [root] + sessions, messages, parts)
+        sentinel = os.path.join(work, "ABORT.root")
+        logs_dir = os.path.join(work, "logs")
+        os.makedirs(logs_dir)
+        r = subprocess.run(
+            [sys.executable, GUARD, "--root", "root", "--once",
+             "--budget-minutes", "45", "--sentinel", sentinel,
+             "--logs-dir", logs_dir, "--json",
+             "--fixed-now", str(fixed_now), "--db", dbp],
+            capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+        scans = [json.loads(l) for l in r.stdout.splitlines()
+                 if l.strip().startswith("{")]
+        assert scans, r.stdout
+        scan = scans[-1]
+        assert scan["hits"] == [], scan["hits"]
+        assert scan["watermark_ms"] == watermark_ms, scan
+        assert {n["id"] for n in scan["nodes"]} == {"root", "health1"}, \
+            {n["id"] for n in scan["nodes"]}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+# --- RM-054 re-plan: current V2 2.4.2 normalized storage rows -----------------
+
+def test_session_part_guard_patterns_live_shape():
+    """AC4: guard result/permission/lifecycle classification consumes
+    normalized session_part rows — an unfinished child denied latest yields
+    permission-auto-reject with the path and no shadow empty-result, a quiet
+    empty child still yields empty-result, and a quiet completed read+text
+    child yields neither empty-result nor stalled."""
+    g = _load_guard()
+    work = tempfile.mkdtemp(prefix="guard-norm-patterns-")
+    try:
+        dbp = os.path.join(work, "opencode.db")
+        root = {"id": "root", "parent_id": None, "title": "orchestrator",
+                "time_created": T0, "time_updated": T0}
+        sessions = [
+            {"id": "denied1", "parent_id": "root", "title": "denied review",
+             "agent": "reviewer", "time_created": T0 + 790_000,
+             "time_updated": T0 + 790_000},
+            {"id": "empty1", "parent_id": "root", "title": "empty review",
+             "agent": "reviewer", "time_created": T0,
+             "time_updated": T0 + 600},
+            {"id": "done1", "parent_id": "root", "title": "done review",
+             "agent": "reviewer", "time_created": T0 + 120_000,
+             "time_updated": T0 + 120_600},
+        ]
+        messages = [
+            {"id": "denied1-m1", "session_id": "denied1", "role": "assistant",
+             "seq": 1, "time_created": T0 + 790_000,
+             "time_updated": T0 + 790_000},
+            {"id": "empty1-m1", "session_id": "empty1", "role": "assistant",
+             "seq": 1, "time_created": T0 + 100, "time_updated": T0 + 600},
+            {"id": "done1-m1", "session_id": "done1", "role": "assistant",
+             "seq": 1, "time_created": T0 + 120_100,
+             "time_updated": T0 + 120_600, "finish": "stop"},
+        ]
+        denial_state = {
+            "status": "error",
+            "input": {"path": "/etc/secret"},
+            "error": {"type": "permission",
+                      "message": "permission requested: external_directory"
+                                 " (/etc/secret); auto-rejecting"},
+        }
+        parts = [
+            {"message_id": "denied1-m1", "session_id": "denied1",
+             "ordinal": 0, "time_created": T0 + 790_100,
+             "time_updated": T0 + 790_100,
+             "data": {"type": "reasoning", "text": "about to read"}},
+            {"message_id": "denied1-m1", "session_id": "denied1",
+             "ordinal": 1, "time_created": T0 + 790_200,
+             "time_updated": T0 + 790_200,
+             "data": {"type": "tool", "name": "read",
+                      "state": denial_state}},
+            {"message_id": "empty1-m1", "session_id": "empty1",
+             "ordinal": 0, "time_created": T0 + 500,
+             "time_updated": T0 + 600,
+             "data": {"type": "reasoning", "text": "still thinking"}},
+            {"message_id": "done1-m1", "session_id": "done1",
+             "ordinal": 0, "time_created": T0 + 120_200,
+             "time_updated": T0 + 120_300, "call_id": "call_read",
+             "data": {"type": "tool", "name": "read",
+                      "state": {"status": "completed",
+                                "input": {"path":
+                                          "/repo/docs/roadmap-detail/RM-054.md"}}}},
+            {"message_id": "done1-m1", "session_id": "done1",
+             "ordinal": 1, "time_created": T0 + 120_400,
+             "time_updated": T0 + 120_500,
+             "data": {"type": "text", "text": "final answer"}},
+        ]
+        _make_normalized_db(dbp, [root] + sessions, messages, parts)
+        con = g.connect(dbp)
+        try:
+            lib = {
+                sid: [d.get("type")
+                      for _ms, d in g._load_parts(con, sid)]
+                for sid in ("denied1", "empty1", "done1")
+            }
+        finally:
+            con.close()
+        assert "tool" in lib["denied1"], \
+            f"denied1 normalized tool row not exposed: {lib['denied1']}"
+        assert "reasoning" in lib["empty1"], \
+            f"empty1 normalized reasoning row not exposed: {lib['empty1']}"
+        assert {"tool", "text"} <= set(lib["done1"]), \
+            f"done1 normalized tool/text rows not exposed: {lib['done1']}"
+        now = T0 / 1000 + 800  # denied ~10s recent; empty/done quiet; root <45m
+        hits = _scan(g, dbp, "root", stall_seconds=240, call_seconds=300,
+                     now=now)
+        perm = _hits(hits, "permission-auto-reject")
+        assert any("denied1" in h["sessions"] for h in perm), _patterns(hits)
+        assert any("/etc/secret" in str(h.get("evidence", "")) for h in perm), perm
+        empty = _hits(hits, "empty-result")
+        empty_ids = {sid for h in empty for sid in h["sessions"]}
+        assert "empty1" in empty_ids, _patterns(hits)
+        assert "denied1" not in empty_ids, empty
+        assert "done1" not in empty_ids, empty
+        stalled_ids = {sid for h in _hits(hits, "stalled")
+                       for sid in h["sessions"]}
+        assert "done1" not in stalled_ids, _patterns(hits)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def test_session_part_guard_wave_live_shape():
+    """AC4/AC6: a normalized old 3/5-empty wave before the watermark is
+    excluded while a new 3/5-empty wave beginning exactly at the inclusive
+    watermark yields one wave-failure naming only its three failed children;
+    the ancient root yields no root-age budget hit inside the 45-minute
+    supervised window."""
+    g = _load_guard()
+    work = tempfile.mkdtemp(prefix="guard-norm-wave-")
+    try:
+        dbp = os.path.join(work, "opencode.db")
+        root = {"id": "root", "parent_id": None, "title": "orchestrator",
+                "time_created": T0, "time_updated": T0}
+        sessions, messages, parts = [], [], []
+
+        def add_wave(prefix, base):
+            for i in range(5):
+                sid = f"{prefix}{i}"
+                created = base + i * 1000
+                failed = i < 3
+                sessions.append({
+                    "id": sid, "parent_id": "root",
+                    "title": f"Review PR {prefix}{i}", "agent": "reviewer",
+                    "time_created": created, "time_updated": created + 900})
+                messages.append({
+                    "id": f"{sid}-m1", "session_id": sid,
+                    "role": "assistant", "seq": 1,
+                    "time_created": created + 200,
+                    "time_updated": created + 900,
+                    "finish": None if failed else "stop"})
+                if failed:
+                    parts.append({
+                        "message_id": f"{sid}-m1", "session_id": sid,
+                        "ordinal": 0, "time_created": created + 300,
+                        "time_updated": created + 300,
+                        "data": {"type": "tool", "name": "read",
+                                 "state": {"status": "completed",
+                                           "input": {"path": "/repo/x"}}}})
+                else:
+                    parts.append({
+                        "message_id": f"{sid}-m1", "session_id": sid,
+                        "ordinal": 0, "time_created": created + 300,
+                        "time_updated": created + 300,
+                        "data": {"type": "text",
+                                 "text": "## Findings\nok\n"
+                                         "## Recommendation\nmerge"}})
+
+        add_wave("old", T0)
+        watermark = T0 + 60 * 60 * 1000
+        add_wave("new", watermark)
+        _make_normalized_db(dbp, [root] + sessions, messages, parts)
+        con = g.connect(dbp)
+        try:
+            new0_types = [d.get("type")
+                          for _ms, d in g._load_parts(con, "new0")]
+            new3_types = [d.get("type")
+                          for _ms, d in g._load_parts(con, "new3")]
+        finally:
+            con.close()
+        assert "tool" in new0_types, \
+            f"normalized failed-child tool row not exposed: {new0_types}"
+        assert "text" in new3_types, \
+            f"normalized healthy-child text row not exposed: {new3_types}"
+        now = (watermark + 5000) / 1000 + 600
+        hits = _scan(g, dbp, "root", contract="council-lens", wave_ratio=0.6,
+                     watermark_ms=watermark, now=now)
+        waves = _hits(hits, "wave-failure")
+        assert len(waves) == 1, (len(waves), _patterns(hits))
+        assert waves[0]["action"] == "abort", waves[0]
+        assert set(waves[0]["sessions"]) == {"new0", "new1", "new2"}, waves[0]
+        old_ids = {f"old{i}" for i in range(5)}
+        for hit in hits:
+            assert old_ids.isdisjoint(hit["sessions"]), hit
+        assert not _hits(hits, "budget-exceeded"), _patterns(hits)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def main():
