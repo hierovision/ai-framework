@@ -23,6 +23,11 @@ the dispatch decision (`reference/agent-teams.md` section "Vehicle gate").
   contract, and emits exactly one `kind=agent` run-log record with agent +
   resolved model. Lane policy, topology bounds, question relay, and the full
   attribution contract: `reference/agent-teams.md`.
+  - **Timeout bound**: the dispatcher has no default wall-clock kill. Omitting
+    `--timeout` (and any custom-profile timeout) leaves the child unbounded
+    until natural process exit; an explicit positive `--timeout` is opt-in and
+    opts into the process-group kill, while `0` disables the bound and a
+    negative value is a usage error (exit 2).
   - **Live visibility flags** (opt-in; mandatory-by-contract on any dispatch
     expected to exceed ~10 min): `--stream-out FILE` tees the stdout JSON
     event stream, `--stream-err FILE` tees stderr, `--heartbeat FILE` writes
@@ -264,9 +269,17 @@ Pattern registry v1 (each detector grounded in an observed incident;
 | `budget-exceeded` | supervised window from the watermark > `--budget-minutes` (default 45; 0 disables) | **abort** |
 
 `kill-child` is surfaced, not executed: an in-session Task child lives inside
-the root process and has no separate pid (its kill is the root abort), while a
-run-vehicle child is already bounded by `dispatch_agent.py --timeout`'s
-process-group kill. The guard names the sessions to kill in its output.
+the root process and has no separate pid (its kill is the root abort), and a
+run-vehicle child is not bounded by an implicit dispatcher kill (no default
+wall-clock kill; an explicit positive `--timeout` is opt-in). The guard names
+the sessions to kill in its output.
+
+**Supervision split and authority.** `watch_agent.py` reports
+STALLED/DEAD/BLOCKING WAIT/LOOP; `session_guard.py` surfaces `kill-child` and
+aborts only under its documented authority; `observe_completion.py`
+classifies liveness/child evidence and delivers or defers the wake but does
+not kill the child. The RM-054 wave budget remains separate: default 45 minutes
+measured from the watermark, with 0 disabling it.
 
 **Abort contract.** An abort-class pattern fires → the guard writes exactly
 one `ABORT` sentinel (JSON: `pattern`, `evidence`, `sessions`, `ts` UTC `Z`,

@@ -7,6 +7,7 @@ nothing is written into the repo and nothing is dispatched.
 
 Run: python3 scripts/test_delegation_gate.py
 """
+import ast
 import json
 import os
 import subprocess
@@ -27,7 +28,7 @@ RUN_VEHICLE_ROLES = (
 REQUIRED_RUN_FLAGS = (
     "--detach", "--heartbeat", "--stream-out", "--stream-err",
     "--delegation-to", "--wake-to", "--wake-agent", "--task-label",
-    "--timeout", "--agent", "--prompt-file",
+    "--agent", "--prompt-file",
 )
 
 FAILS = []
@@ -145,6 +146,35 @@ def main():
               and ".progress" in command
               and ".events" in command
               and ".stderr" in command, command)
+        check("run-vehicle command emits no --timeout",
+              "--timeout" not in command, command)
+
+        # --- AC1: an estimate never becomes a timeout kill ---------------------
+        long_record = os.path.join(tmp, "thirty-minutes.json")
+        long_proc, long_data = json_case(
+            ["--agent", "explore", "--minutes", "30", "--read-only"],
+            long_record)
+        long_command = long_data.get("command", "")
+        check("30-min decision rc 0", long_proc.returncode == 0,
+              long_proc.stderr)
+        check("30-min decision uses run-vehicle",
+              long_data.get("vehicle") == "run-vehicle", long_data)
+        check("30-min command contains no --timeout or derived 1800",
+              "--timeout" not in long_command
+              and "1800" not in long_command, long_command)
+        check("30-min decision and record keep minutes=30",
+              long_data.get("minutes") == 30, long_data)
+        with open(long_record, encoding="utf-8") as fh:
+            long_stored = json.load(fh)
+        check("30-min stored record keeps minutes=30",
+              long_stored.get("minutes") == 30, long_stored)
+        check("30-min decision keeps the exact JSON key set",
+              set(long_data) == REQUIRED_JSON_KEYS
+              and set(long_stored) == REQUIRED_JSON_KEYS,
+              (sorted(long_data), sorted(long_stored)))
+        check("30-min decision still states the over-2-minute reason",
+              any("expected duration 30 min > 2 min" in reason
+                  for reason in long_data.get("reasons", [])), long_data)
 
         # --- refused subagent requests ---------------------------------------
         for index, role in enumerate(RUN_VEHICLE_ROLES):
@@ -202,6 +232,22 @@ def main():
         proc = run_gate(["--agent", "explore", "--read-only",
                          "--record", os.path.join(tmp, "no-minutes.json")])
         check("missing --minutes -> rc 2", proc.returncode == 2, proc.returncode)
+
+        # --- AC5: --minutes help + docstring describe metadata, not a kill ----
+        help_proc = run_gate(["--help"])
+        help_text = " ".join(help_proc.stdout.lower().split())
+        check("gate --help describes minutes as metadata", help_proc.returncode == 0
+              and "--minutes" in help_text
+              and "metadata" in help_text
+              and "not a kill input" in help_text, help_proc.stdout)
+        with open(GATE, encoding="utf-8") as fh:
+            doc = ast.get_docstring(ast.parse(fh.read())) or ""
+        doc_text = " ".join(doc.lower().split())
+        check("gate docstring describes minutes as estimate metadata, never a kill input",
+              "estimate" in doc_text and "metadata" in doc_text
+              and "never a kill input" in doc_text, doc)
+        check("gate docstring no longer lists --timeout as an emitted flag",
+              "--wake-agent --task-label --timeout" not in doc_text, doc)
 
         # --- JSON shape, record parity, default record path -------------------
         parity_record = os.path.join(tmp, "parity.json")
