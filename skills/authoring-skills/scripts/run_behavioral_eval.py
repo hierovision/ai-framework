@@ -474,6 +474,35 @@ def _redact(text):
     return redact.redact(text, values=values)
 
 
+# AC3 (2026-12-18 weekly-eval-recovery): a timeout used to discard the partial
+# stdout stream, so timeout artifacts could not name the last emitted event.
+# Retain a bounded, redacted partial-stdout section after the server stderr;
+# the synthetic raw stall stream (`EvalResult.raw`) is unchanged.
+TIMEOUT_STDERR_MAX = 4096
+TIMEOUT_PARTIAL_STDOUT_MAX = 2048
+TIMEOUT_PARTIAL_STDOUT_MARKER = "--- partial stdout (timeout; bounded) ---"
+
+
+def _timeout_stderr(stderr, stdout):
+    """Bounded, redacted server stderr plus a marked partial-stdout section.
+
+    The marker and partial prefix stay intact within the existing 4096-char
+    stderr bound; the server stderr is truncated to the remaining budget so
+    both channels survive when a stall produced output.
+    """
+    server = _redact(stderr or "")
+    partial = _redact(stdout or "")
+    if not partial:
+        return server[:TIMEOUT_STDERR_MAX]
+    section = (TIMEOUT_PARTIAL_STDOUT_MARKER + "\n"
+               + partial[:TIMEOUT_PARTIAL_STDOUT_MAX])
+    budget = max(0, TIMEOUT_STDERR_MAX - len(section) - 1)
+    prefix = server[:budget]
+    if not prefix:
+        return section[:TIMEOUT_STDERR_MAX]
+    return (prefix + "\n" + section)[:TIMEOUT_STDERR_MAX]
+
+
 def assert_behavior(expected, output):
     """Return the list of expected strings NOT found.
 
@@ -1848,7 +1877,7 @@ def invoke_opencode(e, model=None, turn=None):
                 raw=(f"eval stall: subprocess timed out after {stall_timeout}s "
                      f"with no completion (first stdout line: {seen}; "
                      "transient; subprocess group killed)"),
-                stderr=_redact(err or "")[:4096],
+                stderr=_timeout_stderr(err, out),
                 first_event_ms=first_ms)
         _startup_log(
             f"completed rc={rc} first_event={first_ms}ms total={total_ms}ms")
@@ -2734,10 +2763,10 @@ def main(argv=None):
         "degraded_evals": set(),
         "window_classes": set(),
     }
-    # The per-eval trigger covers the per-change single-canary job; on a
-    # multi-eval run the run-level T1/T2 counter owns the switch so the log
-    # shows the aggregate degradation first (RM-056 D1 / AC1).
-    per_eval_allowed = (len(selected) == 1)
+    # The per-eval trigger covers both the single-canary job and a multi-eval
+    # shard where exactly one eval contributes the provider-classed deaths
+    # (weekly-eval-recovery AC1, 2026-12-18): the run-level T1/T2 counter still
+    # owns aggregate degradation.
     provider_dead = 0
     attempted = 0
     latest = {}
@@ -2820,7 +2849,7 @@ def main(argv=None):
             t1 = state.get("consecutive_deaths", 0) >= cfg["deaths"]
             t2 = (attempted >= cfg["min_attempted"] and provider_dead > 0
                   and (provider_dead / attempted * 100.0) >= cfg["infra_share"])
-            t_eval = bool(per_eval_allowed and state.get("eval_trigger"))
+            t_eval = bool(state.get("eval_trigger"))
             state["eval_trigger"] = False
             if t1 or t2 or t_eval:
                 keys = sorted(state.get("degraded_evals") or {eval_key(e)})
