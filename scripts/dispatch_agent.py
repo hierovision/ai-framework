@@ -48,7 +48,8 @@ Lane policy, topology bounds, supervision, and the attribution contract:
 reference/agent-teams.md, reference/subagent-supervision.md.
 
 Exit codes: 0 success; 1 contract-invalid result; 2 usage/environment error;
-3 provider/process/stream error; 4 timeout.
+3 provider/process/stream error; 4 explicit/resolved opt-in timeout (positive
+--timeout or custom-profile bound; no default wall-clock kill).
 
 Usage:
   python3 scripts/dispatch_agent.py --agent architect --prompt-file p.md
@@ -108,7 +109,6 @@ validate_delegated_result = _load_module(
 watch_agent = _load_module(
     os.path.join(SCRIPT_DIR, "watch_agent.py"), "watch_agent")
 
-DEFAULT_TIMEOUT = 600
 HEARTBEAT_PROTOCOL_REF = "reference/subagent-supervision.md"
 PROFILES_PATH = os.path.join(SCRIPT_DIR, "dispatch-profiles.json")
 OBSERVER_DEADLINE = 300
@@ -348,6 +348,25 @@ def resolve_profile(agent, profile_flag, profiles, aliases):
     return name, merged
 
 
+def resolve_timeout(cli_timeout, profile):
+    """Resolve the optional hard bound: CLI > custom profile > None.
+
+    None and 0 both mean unbounded (no dispatcher wall-clock kill); a positive
+    integer opts into the process-group kill. A negative value is a usage
+    error (ValueError, which main maps to exit 2 before launch).
+    """
+    value = (cli_timeout if cli_timeout is not None
+             else (profile or {}).get("timeout"))
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"timeout must be an integer number of seconds: "
+                         f"{value!r}")
+    if value < 0:
+        raise ValueError(f"timeout must be >= 0 (0 = unbounded): {value}")
+    return value or None
+
+
 def expand_dirs(dirs):
     """Expand `$HOME` / `~` / env vars in profile grant paths."""
     return [os.path.expanduser(os.path.expandvars(d)) for d in (dirs or [])]
@@ -496,9 +515,10 @@ def _maybe_print_session(line, printed, on_session=None):
 
 def run_opencode(argv, timeout, tee_out=None, tee_err=None, env=None,
                  on_session=None, cwd=None):
-    """Run in its own process group; kill the group at timeout.
+    """Run in its own process group; kill the group at a positive timeout.
 
-    Returns (returncode, stdout, stderr, timed_out). The session id is
+    `timeout=None` waits for natural exit. Returns
+    (returncode, stdout, stderr, timed_out). The session id is
     printed as soon as the stream names it (question relay); `on_session`, when
     given, is called once with that id (the dispatcher spawns the
     completion-observer from it). `tee_out` / `tee_err` are optional writable
@@ -580,8 +600,9 @@ def main(argv=None):
     ap.add_argument("--out", default=None,
                     help="Result file (default: <prompt-file>.result.md).")
     ap.add_argument("--timeout", type=int, default=None,
-                    help=f"Seconds before the run group is killed (default "
-                         f"{DEFAULT_TIMEOUT}, or the profile's timeout).")
+                    help="Optional hard bound in seconds. No CLI or profile "
+                         "timeout means unbounded; a positive value opts into "
+                         "the process-group kill; 0 disables the bound.")
     ap.add_argument("--logs-dir", default=None,
                     help="Run-log directory (default: observing-runs repo logs/).")
     ap.add_argument("--profile", default="auto", metavar="NAME|auto|none",
@@ -641,6 +662,21 @@ def main(argv=None):
         print("error: --prompt-file is empty", file=sys.stderr)
         return 2
 
+    # Resolve the optional profile and timeout bound before any detach spawn
+    # or opencode launch: a negative value is a usage error (exit 2) with no
+    # session/result/run-log record created.
+    profiles, aliases = load_profiles()
+    profile_name, profile = resolve_profile(a.agent, a.profile, profiles, aliases)
+    if profile_name is None:
+        print(f"error: unknown --profile {a.profile!r} (known: auto, none, "
+              f"{', '.join(sorted(profiles))})", file=sys.stderr)
+        return 2
+    try:
+        timeout = resolve_timeout(a.timeout, profile)
+    except ValueError as exc:
+        print(f"error: --timeout: {exc}", file=sys.stderr)
+        return 2
+
     if a.detach and not a.heartbeat:
         print("error: --detach requires --heartbeat (an unobservable detach is "
               "not a handle)", file=sys.stderr)
@@ -698,15 +734,8 @@ def main(argv=None):
     append = bool(a.session)
 
     # Per-agent-class profile (D4): least-privilege grants + worktree default.
-    profiles, aliases = load_profiles()
-    profile_name, profile = resolve_profile(a.agent, a.profile, profiles, aliases)
-    if profile_name is None:
-        print(f"error: unknown --profile {a.profile!r} (known: auto, none, "
-              f"{', '.join(sorted(profiles))})", file=sys.stderr)
-        return 2
+    # The profile and timeout were resolved before detach/launch.
     profile_dirs = expand_dirs(profile.get("allow_dirs"))
-    timeout = a.timeout if a.timeout is not None else (
-        profile.get("timeout") or DEFAULT_TIMEOUT)
 
     # Worktree (D3): an explicit --worktree wins; else the profile default.
     worktree_name = a.worktree
@@ -861,8 +890,9 @@ def main(argv=None):
         opencode_argv += ["--session", a.session]
     opencode_argv.append(prompt)
 
+    timeout_text = "unbounded" if timeout is None else f"{timeout}s"
     print(f"dispatch: agent={a.agent} binding={binding or '?'} "
-          f"timeout={timeout}s profile={profile_name} "
+          f"timeout={timeout_text} profile={profile_name} "
           f"allow_dirs={len(grant_dirs)}", flush=True)
     if delegation:
         print(f"delegation={delegation}", flush=True)

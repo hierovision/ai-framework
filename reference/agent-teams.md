@@ -91,9 +91,13 @@ python3 scripts/delegation_gate.py --agent <name> --minutes <float> \
 
 The gate defaults the classification to mutating (fail closed). When it returns
 `run-vehicle`, the printed command carries the full detached form (`--detach`,
-heartbeat, stream, wake, delegation and timeout flags) and stable
-`.scratch/delegation/` artifact paths. When it returns `subagent`, the
-instruction requires `background=true` and is valid only for the short
+heartbeat, stream, wake, delegation, and task-label flags) and stable
+`.scratch/delegation/` artifact paths. `--minutes` is only an estimate for
+vehicle selection and the audit record — no dispatcher timeout is implicit,
+and the gate never emits `--timeout`; an explicit positive `--timeout` (CLI or
+custom profile) remains available on the dispatcher as an opt-in bound. When
+it returns `subagent`, the instruction requires `background=true` and is valid
+only for the short
 read-only same-cwd consult. A requested `subagent` that violates any rule exits
 2 with every reason and prints the run-vehicle command instead. The `--record`
 JSON (`.scratch/delegation/<agent>-<UTC>.json`) is the audit trail.

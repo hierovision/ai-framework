@@ -12,6 +12,7 @@ model calls, no network.
 
 Run: python3 scripts/test_dispatch_agent.py
 """
+import ast
 import contextlib
 import importlib.util
 import io
@@ -261,8 +262,10 @@ def _run(mode, extra=None, timeout="10", env_extra=None, cwd=REPO,
         cmd = [
             sys.executable, DISPATCH, "--agent", agent,
             "--prompt-file", prompt, "--out", out, "--logs-dir", logs,
-            "--timeout", timeout,
-        ] + list(extra or [])
+        ]
+        if timeout is not None:
+            cmd += ["--timeout", timeout]
+        cmd += list(extra or [])
         env = dict(os.environ)
         env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
         env["STUB_MODE"] = mode
@@ -291,6 +294,8 @@ def _run(mode, extra=None, timeout="10", env_extra=None, cwd=REPO,
         return SimpleNamespace(
             rc=proc.returncode, stdout=proc.stdout, stderr=proc.stderr,
             records=records, result_text=_read(out),
+            result_exists=os.path.isfile(out),
+            logs_exists=os.path.isdir(logs),
             stream_out=_read(_flag_path(extra, "--stream-out")),
             stream_err=_read(_flag_path(extra, "--stream-err")),
             heartbeat=_read(_flag_path(extra, "--heartbeat")),
@@ -462,13 +467,162 @@ def test_malformed_result_fails_contract():
 
 
 def test_timeout_kills_and_records_error():
-    """AC5: a stalled run is killed at --timeout, exits non-zero, records
-    outcome=error with a timeout detail."""
-    r = _run("timeout", timeout="1")
-    assert r.rc != 0, (r.rc, r.stdout)
-    assert r.elapsed < 15, r.elapsed
-    assert r.records and r.records[0]["outcome"] == "error", r.records
-    assert "timeout" in (r.records[0]["detail"] or "").lower(), r.records
+    """AC4: an explicit positive --timeout process-group-kills the stub,
+    returns exactly exit 4, records outcome=error with truthful deadline
+    detail, and emits one BLOCKED heartbeat line."""
+    work = tempfile.mkdtemp(prefix="dispatch-timeout-")
+    try:
+        hb = os.path.join(work, "progress.log")
+        r = _run("timeout", timeout="1", extra=["--heartbeat", hb])
+        assert r.rc == 4, (r.rc, r.stdout, r.stderr)
+        assert r.elapsed < 15, r.elapsed
+        assert r.records and r.records[0]["outcome"] == "error", r.records
+        detail = r.records[0]["detail"] or ""
+        assert "timeout after 1s" in detail, detail
+        assert "process group killed" in detail, detail
+        terminals = [l for l in _lines(r.heartbeat) if " BLOCKED " in l]
+        assert len(terminals) == 1, r.heartbeat
+        assert "timeout after 1s" in terminals[0], terminals
+        assert "process group killed" in terminals[0], terminals
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def test_default_dispatch_is_unbounded_and_exits_naturally():
+    """AC2: without --timeout the paced stub exits naturally with success,
+    and the dispatch line renders timeout=unbounded (never Nones/numeric)."""
+    work = tempfile.mkdtemp(prefix="dispatch-unbounded-")
+    try:
+        hb = os.path.join(work, "progress.log")
+        r = _run("paced", timeout=None, extra=["--heartbeat", hb])
+        assert r.rc == 0, (r.rc, r.stdout, r.stderr)
+        assert r.records and r.records[0]["outcome"] == "success", r.records
+        assert r.records[0]["detail"] is None, r.records
+        assert "timeout=unbounded" in r.stdout, r.stdout
+        assert "timeout=Nones" not in r.stdout, r.stdout
+        assert "timeout=600s" not in r.stdout, r.stdout
+        lines = _lines(r.heartbeat)
+        assert any(" DONE ok" in l for l in lines), r.heartbeat
+        assert not any(" BLOCKED " in l for l in lines), r.heartbeat
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def test_shipped_profiles_omit_timeout_and_default_resolution_is_unbounded():
+    """AC2/AC3: every shipped concrete profile omits timeout; default/auto
+    and none resolve to None (unbounded) when no CLI timeout is given."""
+    mod = _dispatch_module()
+    profiles, aliases = mod.load_profiles()
+    expected = {"default", "architect", "reviewer", "council", "planner",
+                "implementer", "test", "meta-loop"}
+    assert set(profiles) == expected, sorted(profiles)
+    for name, profile in profiles.items():
+        assert "timeout" not in profile, (name, profile)
+    for agent, flag in (("architect", "auto"), ("totally-unknown", "auto"),
+                        ("architect", "none")):
+        resolved_name, settings = mod.resolve_profile(
+            agent, flag, profiles, aliases)
+        assert resolved_name is not None, (agent, flag)
+        assert mod.resolve_timeout(None, settings) is None, \
+            (agent, flag, settings)
+
+
+def test_timeout_resolution_precedence_and_sentinels():
+    """AC3: CLI > custom profile > None; 0 at either level is unbounded;
+    negative CLI/profile values raise (main turns that into exit 2)."""
+    mod = _dispatch_module()
+    table = (
+        ("CLI positive overrides positive profile", 5, {"timeout": 60}, 5),
+        ("positive profile applies without CLI", None, {"timeout": 60}, 60),
+        ("neither CLI nor profile -> unbounded", None, {}, None),
+        ("absent profile timeout -> unbounded", None, {"timeout": None}, None),
+        ("profile zero -> unbounded", None, {"timeout": 0}, None),
+        ("CLI zero overrides positive profile", 0, {"timeout": 60}, None),
+        ("CLI positive with zero profile", 5, {"timeout": 0}, 5),
+    )
+    for name, cli_value, profile, expected in table:
+        actual = mod.resolve_timeout(cli_value, profile)
+        assert actual == expected, (name, actual, expected)
+    for cli_value, profile in ((-1, {}), (None, {"timeout": -5})):
+        try:
+            mod.resolve_timeout(cli_value, profile)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(
+                f"negative timeout accepted: cli={cli_value} profile={profile}")
+
+
+def test_negative_timeout_exits_2_before_any_launch_record():
+    """AC3: a negative CLI --timeout is a usage error before opencode runs,
+    creates no session/result/run-log record."""
+    work = tempfile.mkdtemp(prefix="dispatch-negtimeout-")
+    try:
+        dump = os.path.join(work, "argv.json")
+        r = _run("valid", timeout="-1", env_extra={"STUB_DUMP_ARGV": dump})
+        assert r.rc == 2, (r.rc, r.stdout, r.stderr)
+        assert "timeout" in r.stderr.lower(), r.stderr
+        assert "session_id=" not in r.stdout, r.stdout
+        assert not r.records, r.records
+        assert not r.result_exists, "result file was created"
+        assert not r.logs_exists, "run-log directory was created"
+        assert not r.argv_dump, f"opencode launched: {r.argv_dump}"
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def test_negative_profile_timeout_exits_2_before_launch_in_process():
+    """AC3: a resolved negative custom-profile timeout is a usage error
+    (return 2) before launch, session, result, or run-log record."""
+    mod = _dispatch_module()
+    work = tempfile.mkdtemp(prefix="dispatch-negprofile-")
+    try:
+        prompt = os.path.join(work, "prompt.md")
+        with open(prompt, "w", encoding="utf-8") as fh:
+            fh.write("Do the thing.")
+        out = os.path.join(work, "result.md")
+        logs = os.path.join(work, "logs")
+        mod.load_profiles = lambda: (
+            {"default": {"allow_dirs": [], "worktree": False},
+             "architect": {"allow_dirs": [], "worktree": False,
+                           "timeout": -5}},
+            {})
+        def _forbid_launch(*args, **kwargs):
+            raise AssertionError("opencode launched despite negative timeout")
+        mod.run_opencode = _forbid_launch
+        argv = ["--agent", "architect", "--prompt-file", prompt,
+                "--out", out, "--logs-dir", logs]
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), \
+                contextlib.redirect_stderr(stderr):
+            rc = mod.main(argv)
+        assert rc == 2, (rc, stdout.getvalue(), stderr.getvalue())
+        assert "timeout" in stderr.getvalue().lower(), stderr.getvalue()
+        assert not os.path.exists(out), "result file was created"
+        assert not os.path.isdir(logs), "run-log directory was created"
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def test_cli_help_and_docstring_describe_the_unbounded_contract():
+    """AC5: --help explains unbounded default, positive opt-in kill, 0
+    disables, with no `default 600`; the module docstring limits exit 4 to an
+    explicit/resolved opt-in timeout."""
+    proc = subprocess.run([sys.executable, DISPATCH, "--help"],
+                          capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 0, (proc.returncode, proc.stderr)
+    help_text = " ".join(proc.stdout.lower().split())
+    assert "no cli or profile timeout means unbounded" in help_text, proc.stdout
+    assert "positive value opts into the process-group kill" in help_text, \
+        proc.stdout
+    assert "0 disables the bound" in help_text, proc.stdout
+    assert "default 600" not in help_text, proc.stdout
+    assert "600" not in help_text, proc.stdout
+    with open(DISPATCH, encoding="utf-8") as fh:
+        doc = ast.get_docstring(ast.parse(fh.read())) or ""
+    doc_text = " ".join(doc.lower().split())
+    assert "4 explicit/resolved opt-in timeout" in doc_text, doc
+    assert "no default wall-clock kill" in doc_text, doc
 
 
 def test_shared_server_timeout_interrupts_and_verifies():
@@ -953,8 +1107,9 @@ def test_permission_denial_classification():
 
 
 def test_reference_docs_carry_the_recipe():
-    """AC8/AC14: the reference docs name the flag trio, --allow-dirs, and
-    the session-resolved attribution contract."""
+    """AC8/AC14 + AC6: the reference docs name the flag trio, --allow-dirs,
+    the session-resolved attribution contract, and the unbounded dispatch /
+    supervision-role contract."""
     sup = open(os.path.join(REPO, "reference", "subagent-supervision.md"),
                encoding="utf-8").read()
     for phrase in ("--stream-out", "--stream-err", "--heartbeat",
@@ -965,6 +1120,25 @@ def test_reference_docs_carry_the_recipe():
     for phrase in ("--stream-out", "--heartbeat", "--allow-dirs",
                    "session-resolved"):
         assert phrase in teams, f"agent-teams.md missing {phrase!r}"
+
+    teams_flat = " ".join(teams.lower().split())
+    assert "`--minutes` is only an estimate" in teams_flat, teams
+    assert "no dispatcher timeout is implicit" in teams_flat, teams
+    assert "wake, delegation and timeout flags" not in teams_flat, teams
+
+    sup_flat = " ".join(sup.lower().split())
+    assert "already bounded by" not in sup_flat, sup
+    assert "no default wall-clock kill" in sup_flat, sup
+    assert "explicit positive `--timeout` is opt-in" in sup_flat, sup
+    assert "`watch_agent.py` reports stalled/dead/blocking wait/loop" \
+        in sup_flat, sup
+    assert "`session_guard.py` surfaces `kill-child` and aborts only under " \
+        "its documented authority" in sup_flat, sup
+    assert "`observe_completion.py` classifies liveness/child evidence and " \
+        "delivers or defers the wake but does not kill the child" in sup_flat, \
+        sup
+    assert "default 45 minutes measured from the watermark, with 0 " \
+        "disabling it" in sup_flat, sup
 
 
 # --- AC6: per-agent-class permission profile (RM-058 D4) --------------------

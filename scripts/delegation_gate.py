@@ -28,14 +28,16 @@ run-vehicle command; it never prints a usable subagent instruction.
 
 The run-vehicle command carries the full detached, observable form:
 `--detach --heartbeat --stream-out --stream-err --delegation-to --wake-to
---wake-agent --task-label --timeout`, plus `--agent` and `--prompt-file`.
+--wake-agent --task-label`, plus `--agent` and `--prompt-file`. No dispatcher
+timeout is derived or emitted: `--minutes` is estimate metadata for vehicle
+selection and the audit record only, never a kill input. An explicit
+`--timeout` remains available on the dispatcher as an opt-in bound.
 Default artifact paths are stable under `.scratch/delegation/`.
 
 Exit 0 on an allowed decision, 2 on refusal or usage error.
 """
 import argparse
 import json
-import math
 import os
 import shlex
 import sys
@@ -98,10 +100,9 @@ def run_vehicle_reasons(agent, minutes, mutating, mutating_explicit,
     return reasons
 
 
-def build_run_vehicle_command(agent, minutes, paths, prompt_file, parent,
+def build_run_vehicle_command(agent, paths, prompt_file, parent,
                               orchestrator, label):
     """The exact pre-dispatch run-vehicle command."""
-    timeout = max(60, int(math.ceil(minutes * 60)))
     parts = [
         "python3", "scripts/dispatch_agent.py",
         "--agent", _quote(agent),
@@ -114,7 +115,6 @@ def build_run_vehicle_command(agent, minutes, paths, prompt_file, parent,
         "--wake-to", _quote(parent),
         "--wake-agent", _quote(orchestrator),
         "--task-label", _quote(label),
-        "--timeout", str(timeout),
     ]
     return " ".join(parts)
 
@@ -141,8 +141,7 @@ def decide(args):
     label = args.task_label or f"{args.agent} delegation"
 
     run_command = build_run_vehicle_command(
-        args.agent, args.minutes, paths, prompt_file, parent, orchestrator,
-        label)
+        args.agent, paths, prompt_file, parent, orchestrator, label)
     subagent_instruction = build_subagent_instruction(args.agent, label)
     forces = run_vehicle_reasons(
         args.agent, args.minutes, mutating, mutating_explicit, external_dirs,
@@ -220,7 +219,8 @@ def main(argv=None):
         description="Decide and record the delegation vehicle.")
     ap.add_argument("--agent", required=True, help="Agent name to delegate to.")
     ap.add_argument("--minutes", type=float, required=True,
-                    help="Expected wall-clock duration in minutes.")
+                    help="Expected duration in minutes (vehicle selection "
+                         "and audit-record metadata only; not a kill input).")
     group = ap.add_mutually_exclusive_group()
     group.add_argument("--mutating", action="store_true",
                        help="Task writes or executes (the default).")
