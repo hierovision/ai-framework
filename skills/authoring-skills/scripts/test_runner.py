@@ -5,8 +5,10 @@ Run: python3 skills/authoring-skills/scripts/test_runner.py
 Exit 0 = the gate fails-when-wrong and passes-when-right, and uses RM-001's
 log_run.py (single source of truth).
 """
+import contextlib
 import importlib.util
 import fnmatch
+import io
 import json
 import os
 import shutil
@@ -2046,6 +2048,333 @@ def test_fallback_real_shape_lane_marks():
 
 
 # ---------------------------------------------------------------------------
+# Weekly-shape recovery (plan weekly-eval-recovery, 2026-12-18).
+#
+# The real 2026-12-14 weekly shards have four or six selected evals and a
+# single stalled eval: one eval produced three first-line stall deaths while
+# healthy siblings passed. The pre-existing per-eval trigger was gated to
+# `len(selected) == 1`, so these shapes never switched. These tests pin the
+# mixed-shard trigger, its negative classes, and timeout evidence retention.
+# ---------------------------------------------------------------------------
+
+WEEKLY_FOUR_SKILLS = (
+    "auditing-supply-chain",
+    "handling-security-incidents",
+    "modeling-threats",
+    "releasing-a-version",
+)
+WEEKLY_SIX_SKILLS = (
+    "deploying-to-azure-swa",
+    "deploying-with-supabase",
+    "designing-architecture",
+    "designing-cicd",
+    "reviewing-code",
+    "securing-ci",
+)
+
+_MIXED_ENV_DEFAULTS = {
+    "DEEPSEEK_API_KEY": "sk-test",
+    "BEVAL_FALLBACK_ENABLED": "1",
+    "BEVAL_FALLBACK_DEATHS": "3",
+    "BEVAL_FALLBACK_EVAL_DEATHS": "3",
+    "BEVAL_FALLBACK_MIN_ATTEMPTED": "6",
+    "BEVAL_FALLBACK_INFRA_SHARE": "50",
+    "BEVAL_FALLBACK_MAX_RERUNS": "1",
+    "BEVAL_FALLBACK_RUN_CEILING_USD": "3.00",
+    "BEVAL_MAX_CONTINUATIONS": "0",
+    "BEVAL_MAX_FRESH_RETRIES": "2",
+    "BEVAL_SKIP_PREFLIGHT": "1",
+}
+
+
+def _make_mixed_shard_root(skills):
+    """One default-marked eval per named skill (the weekly shard shape)."""
+    root = tempfile.mkdtemp(prefix="beval-weekly-shape-")
+    for name in skills:
+        d = os.path.join(root, name, "evals")
+        os.makedirs(d)
+        with open(os.path.join(d, "evals.json"), "w", encoding="utf-8") as fh:
+            json.dump({"evals": [
+                {"id": 1, "prompt": "p", "default": True,
+                 "expect": {"text": ["shape ok"]}},
+            ]}, fh)
+    return root
+
+
+def _run_mixed_shard(skills, stalled_skill, stalled_factory):
+    """Run main() in-process with a mixed stub: exactly one eval follows
+    `stalled_factory`, healthy siblings pass their typed assertion."""
+    root = _make_mixed_shard_root(skills)
+    logs = tempfile.mkdtemp(prefix="beval-weekly-logs-")
+    saved = {}
+    for key in list(_MIXED_ENV_DEFAULTS) + ["CI", "AI_FRAMEWORK_FREE_TIER"]:
+        saved[key] = os.environ.get(key)
+        if key in ("CI", "AI_FRAMEWORK_FREE_TIER"):
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = _MIXED_ENV_DEFAULTS[key]
+    stalled_key = f"{stalled_skill}#1"
+    original_stub = runner.stub_result
+
+    def mixed_stub(e, mode, calls, lane_state=None):
+        if runner.eval_key(e) == stalled_key:
+            return stalled_factory(e, lane_state)
+        return runner._stub_typed_result(e)
+
+    runner.stub_result = mixed_stub
+    original_run_eval = runner.run_eval
+
+    def fast_run_eval(*args, **kwargs):
+        kwargs.setdefault("sleep", lambda _s: None)
+        return original_run_eval(*args, **kwargs)
+
+    runner.run_eval = fast_run_eval
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = runner.main([
+                "--model", DRILL_PRIMARY_MODEL, "--skills-root", root,
+                "--logs-dir", logs, "--stub-output", ":MIXED-SHAPE-DRILL:",
+                "--no-quarantine", "--default",
+            ])
+    finally:
+        runner.run_eval = original_run_eval
+        runner.stub_result = original_stub
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    return rc, logs, root, out.getvalue(), err.getvalue()
+
+
+def test_stall_one_drill_switches_lane_in_weekly_shapes():
+    """AC1 (weekly-eval-recovery): in both the four-eval and six-eval weekly
+    selections where exactly one eval produces three first-line stall deaths,
+    the runner writes three lane-degradation-evidence records and one
+    lane-switch record, runs subsequent evals on the fallback lane,
+    re-attempts the degraded eval once there, and records a final content
+    verdict for every selected eval."""
+    shapes = {
+        "four-eval": (WEEKLY_FOUR_SKILLS, "modeling-threats",
+                      ("5916ms", "3723ms", "3268ms")),
+        "six-eval": (WEEKLY_SIX_SKILLS, "designing-architecture",
+                     ("4744ms", "4903ms", "4071ms")),
+    }
+    for label, (skills, stalled_skill, latencies) in shapes.items():
+        counter = {"n": 0}
+
+        def stalled_factory(e, lane_state, _counter=counter,
+                            _lat=latencies):
+            if lane_state and lane_state.get("active"):
+                return runner._drill_fallback_pass(e)
+            first = _lat[min(_counter["n"], len(_lat) - 1)]
+            _counter["n"] += 1
+            return runner._drill_stall_result(first)
+
+        rc, logs, root, out, err = _run_mixed_shard(
+            skills, stalled_skill, stalled_factory)
+        try:
+            recs = _read_logs(logs)
+            ev, sw, ceil = _lane_records(logs)
+            stalled_key = f"{stalled_skill}#1"
+            assert len(sw) == 1 and len(ev) == 3 and not ceil, (
+                f"{label}: expected 3 lane-degradation-evidence records and one "
+                f"lane-switch for the multi-eval single-stall shape; got "
+                f"evidence={len(ev)} switches={len(sw)} ceilings={len(ceil)} "
+                f"(multi-eval per-eval trigger gated off?) rc={rc}")
+            assert all(rec.get("eval") == stalled_key for rec in ev), ev
+            assert all("stall (first line " in (rec.get("detail") or "")
+                       for rec in ev), ev
+            sw_rec = sw[0]
+            assert sw_rec["model"] == FALLBACK_DRILL_MODEL, sw_rec
+            det = sw_rec.get("detail") or ""
+            assert det.startswith(
+                f"lane-switch: {DRILL_PRIMARY_MODEL} -> "
+                f"{FALLBACK_DRILL_MODEL};"), det
+            assert "lane stall" in det, det
+            idx_sw = recs.index(sw_rec)
+            post = recs[idx_sw + 1:]
+            # No post-switch record carries the dead primary lane.
+            assert not any(rec.get("model") == DRILL_PRIMARY_MODEL
+                           for rec in post), post
+            # Every healthy eval after the stalled one runs on the fallback
+            # lane (evals before it already passed on the primary lane).
+            after_keys = {f"{s}#1" for s in
+                          skills[skills.index(stalled_skill) + 1:]}
+            subsequent = [rec for rec in post
+                          if rec.get("eval") in after_keys
+                          and rec.get("eval_pass") is not None]
+            assert {rec["eval"] for rec in subsequent} == after_keys, subsequent
+            assert all(rec["model"] == FALLBACK_DRILL_MODEL
+                       and rec.get("eval_pass") is True
+                       for rec in subsequent), subsequent
+            prior_keys = {f"{s}#1" for s in
+                          skills[:skills.index(stalled_skill)]}
+            prior = [rec for rec in recs[:recs.index(ev[0])]
+                     if rec.get("eval") in prior_keys
+                     and rec.get("eval_pass") is not None]
+            assert {rec["eval"] for rec in prior} == prior_keys, prior
+            assert all(rec["model"] == DRILL_PRIMARY_MODEL
+                       and rec.get("eval_pass") is True
+                       for rec in prior), prior
+            # The degraded eval is re-attempted exactly once on fallback.
+            reattempts = [rec for rec in post if rec.get("eval") == stalled_key
+                          and rec.get("eval_pass") is not None]
+            assert len(reattempts) == 1, reattempts
+            assert reattempts[0]["model"] == FALLBACK_DRILL_MODEL, reattempts[0]
+            assert reattempts[0].get("eval_pass") is True, reattempts[0]
+            # Every selected eval has a final content verdict (latest True).
+            latest = {}
+            for rec in recs:
+                if rec.get("eval") and rec.get("eval_pass") is not None:
+                    latest[rec["eval"]] = rec
+            expected = {f"{s}#1" for s in skills}
+            assert set(latest) == expected, (set(latest), expected)
+            assert all(rec.get("eval_pass") is True
+                       for rec in latest.values()), latest
+            assert rc == 0, (label, rc, out, err)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+            shutil.rmtree(logs, ignore_errors=True)
+    print("PASS  one stalled eval in 4-/6-eval weekly shards switches lane once")
+
+
+def test_multi_eval_negative_classes_do_not_switch():
+    """AC2 (weekly-eval-recovery): in a multi-eval shard a no-first-line
+    stall, an external-directory auto-reject, a content failure, and a
+    healthy primary-lane run never write lane evidence or switch lanes."""
+    stalled_skill = "modeling-threats"
+    cases = [
+        ("no-first-line stall",
+         lambda e, lane_state: runner._drill_stall_result("none"), 1),
+        ("external-directory auto-reject",
+         lambda e, lane_state: runner.EvalResult(
+             raw=runner._DRILL_DEAD_STREAM,
+             stderr=runner._DRILL_EXTERNAL_STDERR), 1),
+        ("content failure",
+         lambda e, lane_state: runner.EvalResult(
+             raw='{"type":"text","part":{"type":"text",'
+                 '"text":"wrong answer"}}\n'), 1),
+        ("healthy primary lane",
+         lambda e, lane_state: runner._stub_typed_result(e), 0),
+    ]
+    for label, factory, want_rc in cases:
+        rc, logs, root, out, err = _run_mixed_shard(
+            WEEKLY_FOUR_SKILLS, stalled_skill, factory)
+        try:
+            recs = _read_logs(logs)
+            ev, sw, ceil = _lane_records(logs)
+            assert not ev and not sw and not ceil, (
+                f"{label}: multi-eval run must not mark lane degradation or "
+                f"switch; evidence={ev} switches={sw} ceilings={ceil}")
+            assert not any(rec.get("model") == FALLBACK_DRILL_MODEL
+                           for rec in recs), (label, recs)
+            assert rc == want_rc, (label, rc, want_rc, out, err)
+            if label == "healthy primary lane":
+                verdicts = [rec for rec in recs
+                            if rec.get("eval") and rec.get("eval_pass") is not None]
+                assert len(verdicts) == len(WEEKLY_FOUR_SKILLS), verdicts
+                assert all(rec.get("eval_pass") is True for rec in verdicts), verdicts
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+            shutil.rmtree(logs, ignore_errors=True)
+    print("PASS  multi-eval negative classes never switch lanes")
+
+
+def test_timeout_partial_stdout_is_preserved():
+    """AC3 (weekly-eval-recovery): when `_capture_process` returns partial
+    stdout and stderr with `timed_out=True`, the persisted failure artifacts
+    retain the synthetic stall stream unchanged and a bounded, redacted
+    `-stderr.log` carrying both the server stderr and a clearly marked
+    partial-stdout section."""
+    secret = "sk-timeout-secret-123"
+    marker = "--- partial stdout (timeout; bounded) ---"
+    partial_stdout = (
+        '{"type":"step_start","timestamp":1,"sessionID":"ses_timeout"}\n'
+        '{"type":"text","timestamp":2,"sessionID":"ses_timeout",'
+        '"part":{"type":"text","text":"partial-before-hang"}}\n'
+        + ("x" * 6000) + "\n")
+    server_stderr = ("ERROR server boom key=" + secret + "\n" + ("s" * 6000))
+    e = {"skill": "alpha", "eval_id": 1, "prompt": "p", "files": [],
+         "timeout": 1, "expect": {"text": ["shape ok"]}, "model_tier": "go"}
+    d = tempfile.mkdtemp(prefix="beval-timeout-partial-")
+    saved = {k: os.environ.get(k) for k in (
+        "DEEPSEEK_API_KEY", "BEVAL_MAX_FRESH_RETRIES",
+        "BEVAL_MAX_CONTINUATIONS")}
+    os.environ["DEEPSEEK_API_KEY"] = secret
+    os.environ["BEVAL_MAX_FRESH_RETRIES"] = "0"
+    os.environ["BEVAL_MAX_CONTINUATIONS"] = "0"
+    original_stage = runner.stage_eval_config
+    original_check = runner.sandbox_check
+    original_argv = runner.sandbox_argv
+    original_capture = runner._capture_process
+    runner.stage_eval_config = lambda workdir, environ=None: {
+        "xdg_root": os.path.join(workdir, ".opencode-v2", "config"),
+        "config_dir": os.path.join(workdir, ".opencode-v2", "config",
+                                   "opencode"),
+        "config": {}, "skills_dir": os.path.join(workdir, "skills"),
+        "grants": [workdir]}
+    runner.sandbox_check = lambda *a, **k: None
+    runner.sandbox_argv = lambda argv, *a, **k: argv
+    runner._capture_process = lambda *a, **k: (
+        -9, partial_stdout, server_stderr, True, 4000)
+    try:
+        result = runner.invoke_opencode(
+            e, model="opencode-go/deepseek-v4.1-flash")
+        expected_raw = (
+            "eval stall: subprocess timed out after 1s with no completion "
+            "(first stdout line: 4000ms; transient; subprocess group killed)")
+        assert result.raw == expected_raw, result.raw
+        assert result.first_event_ms == 4000, result.first_event_ms
+        assert marker in result.stderr, (
+            "timeout diagnostics dropped the marked partial-stdout section: "
+            + repr(result.stderr[:240]))
+        assert "partial-before-hang" in result.stderr, result.stderr[:240]
+        assert "ERROR server boom" in result.stderr, result.stderr[:240]
+        assert secret not in result.stderr, result.stderr
+        assert len(result.stderr) <= 4096, len(result.stderr)
+        ctx = runner.build_context(result)
+        assert runner._error_signature(ctx) == "stall (first line 4000ms)"
+        assert runner.is_provider_classed_error(
+            runner._error_signature(ctx)) is True
+
+        logs = os.path.join(d, "logs")
+        os.makedirs(logs)
+        runner.run_eval(
+            e, lambda _e, turn=None: result, logs_dir=logs,
+            model="opencode-go/deepseek-v4.1-flash", max_retries=0,
+            sleep=lambda _s: None)
+        sd = os.path.join(logs, "eval-streams")
+        stream_files = [f for f in os.listdir(sd) if f.endswith(".jsonl")]
+        stderr_files = [f for f in os.listdir(sd) if f.endswith("-stderr.log")]
+        assert len(stream_files) == 1, os.listdir(sd)
+        assert len(stderr_files) == 1, os.listdir(sd)
+        with open(os.path.join(sd, stream_files[0]), encoding="utf-8") as fh:
+            stream_body = fh.read()
+        assert stream_body == expected_raw, stream_body
+        with open(os.path.join(sd, stderr_files[0]), encoding="utf-8") as fh:
+            stderr_body = fh.read()
+        assert marker in stderr_body, stderr_body[:240]
+        assert "partial-before-hang" in stderr_body, stderr_body[:240]
+        assert "ERROR server boom" in stderr_body, stderr_body[:240]
+        assert secret not in stderr_body, stderr_body
+        assert len(stderr_body) <= 4096, len(stderr_body)
+    finally:
+        runner.stage_eval_config = original_stage
+        runner.sandbox_check = original_check
+        runner.sandbox_argv = original_argv
+        runner._capture_process = original_capture
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        shutil.rmtree(d, ignore_errors=True)
+    print("PASS  timeout retains bounded redacted partial stdout evidence")
+
+
+# ---------------------------------------------------------------------------
 # RM-078 / RM-016 / RM-079: fixture roots, sanitized staging, quota+resume.
 # ---------------------------------------------------------------------------
 
@@ -2804,6 +3133,9 @@ def main():
         test_fallback_ceiling_stops_with_exit_four,
         test_fallback_per_eval_single_canary,
         test_fallback_real_shape_lane_marks,
+        test_stall_one_drill_switches_lane_in_weekly_shapes,
+        test_multi_eval_negative_classes_do_not_switch,
+        test_timeout_partial_stdout_is_preserved,
         test_augment_prompt_single_file_targets_parent_directory,
         test_single_file_root_typed_assertions_unchanged,
         test_fixture_root_policy_preserves_every_multi_file_eval,
