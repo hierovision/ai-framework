@@ -1,7 +1,7 @@
 ---
 title: ai-framework Roadmap
 established: 2026-08-28
-last_triaged: 2026-12-16
+last_triaged: 2026-12-19
 rubric: impact-urgency   # switched from priority-1-5-composite on 2026-10-11 (RM-053 contract); prior scores preserved per row
 threshold: null   # no cut threshold in effect
 sources:
@@ -17,7 +17,7 @@ sources:
 
 # ai-framework Roadmap
 
-> Last triaged: 2026-12-16 · Rubric: impact-urgency (1–3 each; Score = Impact × Urgency) · Schema per skills/triaging-requirements/references/roadmap-format.md (merged 2026-10-11, PR #111)
+> Last triaged: 2026-12-19 · Rubric: impact-urgency (1–3 each; Score = Impact × Urgency) · Schema per skills/triaging-requirements/references/roadmap-format.md (merged 2026-10-11, PR #111)
 
 ## Summary
 
@@ -42,7 +42,9 @@ and cost-aware model routing (RM-082) shipped 2026-12-14, the delegation-wake
 and eval-isolation follow-ups landed 2026-12-15, and the 2026-12-16 pass moves
 the done consumer-security rows (RM-075/RM-076) from the Now table to Done,
 promotes the overdue dated reviews (RM-011/RM-040) to Now, and ingests the two
-open issue-tracker items (RM-083 ← #160, RM-084 ← #130). Open 41 / done 43 of 84 rows.
+open issue-tracker items (RM-083 ← #160, RM-084 ← #130). 2026-12-19 adds RM-085,
+the owner-accepted follow-up from the weekly-eval-recovery GitHub proof. Open 42 /
+done 43 of 85 rows.
 
 Maturity baseline: Level 2–3 (Defined), trending. Target: Level 4
 (Operated / Capable) on speed and quality.
@@ -61,12 +63,12 @@ scoring uses the Rex Black rubric.
 - Detail files: per-ID provenance at docs/roadmap-detail/<ID>.md (relocated byte-exact 2026-10-11; owner ruling: no massive detail in the roadmap). Referenced from each row's Notes; consumed at design passes; pruned by the quarterly ALM review.
 - "plan" = `docs/maturity-plan.md`; issue refs = `hierovision/ai-framework#NN`.
 
-## Priority order (1–41)
+## Priority order (1–42)
 One list per horizon, rank order. Every line: `[ID](detail) (score) —
 title`. IDs link to that row's full record in `docs/roadmap-detail/`.
 Score = Impact × Urgency. `— in progress` marks the row under work.
 
-### Now (22)
+### Now (23)
 
 - [RM-011](docs/roadmap-detail/RM-011.md) (9) — Drift detection + quarterly ALM reviews
 - [RM-018](docs/roadmap-detail/RM-018.md) (6) — Next.js + Supabase stack reference for `designing-architecture`
@@ -76,6 +78,7 @@ Score = Impact × Urgency. `— in progress` marks the row under work.
 - [RM-040](docs/roadmap-detail/RM-040.md) (6) — Go Plus sustainability review (2026-11-01)
 - [RM-042](docs/roadmap-detail/RM-042.md) (6) — Model-policy checker CI hardening — offline suite + consumer-checker tests
 - [RM-066](docs/roadmap-detail/RM-066.md) (6) — Roadmap contract coherence — ordering + five more spec conflicts (consumer conformance scan)
+- [RM-085](docs/roadmap-detail/RM-085.md) (6) — Fallback-lane content failure — `modeling-threats#1` exits its fixed schema on `deepseek/deepseek-flash`
 - [RM-034](docs/roadmap-detail/RM-034.md) (4) — Plan body carries in-scope policy decisions (cold-executable plan-format)
 - [RM-036](docs/roadmap-detail/RM-036.md) (4) — Align implementing-features Step 11 with the git-workflow push/PR contract
 - [RM-037](docs/roadmap-detail/RM-037.md) (4) — Scoped-slice plan maintenance: History + plan-staging ownership
@@ -131,6 +134,7 @@ Score = Impact × Urgency. `— in progress` marks the row under work.
 | RM-040 | Go Plus sustainability review (2026-11-01) | — | Now | governance | 2 | 3 | 6 | open | A dated 2026-11-01 entry records the Go Plus spend picture and the keep/adjust decision. | — | ADR-0013 review trigger; plan go-first-model-bindings AC9 | re-ranked 2026-12-16: dated gate 2026-11-01 passed (overdue, not delivered) — horizon Next→Now, status waiting→open, urgency 2→3 (score 4→6); RM-082's 2026-12-14 cost basis records the 5-hour spend picture, the dated keep/adjust entry is still owed. prev: 4 (impact-urgency, 2026-11-29); prev: 3 (priority-1-5-composite); detail: docs/roadmap-detail/RM-040.md. |
 | RM-042 | Model-policy checker CI hardening — offline suite + consumer-checker tests | — | Now | tooling | 2 | 3 | 6 | open | The model-policy tools run inside quality-gates with a failing fixture naming the offending binding. | — | plan follow-up `go-first-model-bindings` (merged #96) | fired 2026-10-04 (scripts shipped without a CI slot or tests). prev: 3 (priority-1-5-composite); detail: docs/roadmap-detail/RM-042.md. |
 | RM-066 | Roadmap contract coherence — ordering + five more spec conflicts (consumer conformance scan) | — | Now | self-improvement | 3 | 2 | 6 | proposed | The shipped triage skill, roadmap-format, and checker are mutually coherent (one ordering rule, a defined proposed→open transition, one meaning for review) and a consumer can produce a conforming roadmap. | — | hierovision/ai-framework#113; consumer conformance scan 2026-10-12/13 (Stonegate-Software/paragon-learning-network) | fired 2026-10-12/13 (six conflicts: ordering, proposed→open, review meaning, Done-migration path, checker usability, section layout); same family as RM-053/RM-057 — the contract landed but the skill/format/checker were not brought along. detail: docs/roadmap-detail/RM-066.md |
+| RM-085 | Fallback-lane content failure — `modeling-threats#1` exits its fixed schema on `deepseek/deepseek-flash` | — | Now | evaluation | 2 | 3 | 6 | open | A `modeling-threats#1` re-attempt on the fallback lane ends in a final PASS with a schema-conforming threat model, and the ten-eval affected-shard dispatch is green. | — | workflow_dispatch run 50337557938 (2026-12-18 weekly-eval-recovery AC4 proof); `.scratch/weekly-eval-recovery/post-fix-dispatch/`; owner directive 2026-12-19 | fired 2026-12-18: after the multi-eval lane switch fired at 17:05:11Z (terminal_infra [], quarantine_flips [], 9/10 PASS), the modeling-threats#1 re-attempt on deepseek/deepseek-flash (1017 snapshot) returned outcome=failure missing ['schema:', 'components:'] — wrote schema_version/no components:, never read references/artifact-schemas.md. Owner accepted as separate follow-up 2026-12-19; investigation dispatched. detail: docs/roadmap-detail/RM-085.md |
 | RM-034 | Plan body carries in-scope policy decisions (cold-executable plan-format) | — | Now | self-improvement | 2 | 2 | 4 | open | A cold implementer executes an in-scope user-frozen policy phase from the plan body alone. | — | RM-031 candidate `phase-policy-detail-not-in-plan` (`.scratch/skill-gap-analysis/subagent-issues.md`, 2026-09-27) | fired 2026-09-27; plan-policy-into-body rule (RM-034). prev: 3 (priority-1-5-composite); detail: docs/roadmap-detail/RM-034.md. |
 | RM-036 | Align implementing-features Step 11 with the git-workflow push/PR contract | — | Now | self-improvement | 2 | 2 | 4 | open | Skill body and git-workflow state ONE push/PR contract; an implement pass lands branch + PR unprompted. | — | RM-031 candidate `implementer-stops-before-push-pr`; `reference/git-workflow.md` §Commit discipline / §Push, PR, merge | fired 2026-09-27 (pass ended local-only). prev: 3 (priority-1-5-composite); detail: docs/roadmap-detail/RM-036.md. |
 | RM-037 | Scoped-slice plan maintenance: History + plan-staging ownership | — | Now | self-improvement | 2 | 2 | 4 | open | A scoped-slice pass records plan History and states who stages the tracked plan file. | — | RM-031 candidate `plan-file-maintenance-skipped-in-scoped-execution` (`.scratch/skill-gap-analysis/subagent-issues.md`, 2026-09-27) | fired 2026-09-27. prev: 3 (priority-1-5-composite); detail: docs/roadmap-detail/RM-037.md. |
@@ -185,7 +189,7 @@ None (threshold: null).
 
 ## Done
 
-Newest first; 43 closed, 41 open (84 rows). The table carries the one-line delivered outcome; full provenance lives in docs/roadmap-detail/<ID>.md.
+Newest first; 43 closed, 42 open (85 rows). The table carries the one-line delivered outcome; full provenance lives in docs/roadmap-detail/<ID>.md.
 
 | ID | Title | Outcome | Horizon | Category | Impact | Urgency | Score | Status | Success measure | Blocked-by | Sources | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -256,6 +260,7 @@ Resolved 2026-10-09 — Decision 5 (user call): **RM-011 — first review dated.
 
 ## Triage log
 
+- **2026-12-19** — RM-085 added (owner-accepted follow-up from the `weekly-eval-recovery` AC4 proof, GitHub run [50337557938](https://github.com/hierovision/ai-framework/actions/runs/50337557938), `workflow_dispatch` on main `e27c0f9`): the multi-eval lane switch fired at 17:05:11Z (`opencode-go/deepseek-v4.1-flash` → `deepseek/deepseek-flash`, evidence lane stall) with `terminal_infra []` and `quarantine_flips []` and 9/10 PASS; the `modeling-threats#1` fallback re-attempt returned a final content failure — missing `['schema:', 'components:']` in threat-model.yaml / `['components']` in threat-model.json (wrote `schema_version:`, no `components:`; the stream never reads `references/artifact-schemas.md`). Owner directive 2026-12-19: investigate and fix immediately as a separate follow-up. Now, evaluation, Impact 2 × Urgency 3 = 6. Open 41 → 42 (43 done of 85). detail: docs/roadmap-detail/RM-085.md
 - **2026-12-17** — RM-054 CLOSED ([PR #233](https://github.com/hierovision/ai-framework/pull/233), `feat/rm-054-session-guard-multi-wave`): session-guard supervision and budget are scoped to one dispatch wave by an immutable inclusive watermark (`--watermark-ms` override, startup default; `watermark_ms` + scoped `nodes` in `--json`; `--budget-minutes` measured from the watermark with 0 disabling), §5 documents one guard per wave, observe `--watch` lifetime vs `--wrap`, and the dated 2026-12-16 accept-as-designed no-`--root-pid` kill-authority contract. The re-plan adds the shared V2 2.4.2 `session_part` reader in `scripts/opencode_v2.py` (normalized rows authoritative per message, inline `content` fallback, `name`→`tool`, complete `state`, per-part `time_created`/`time_updated`, message `finish`→`step-finish`) and removes the narrow `session_guard.result_text` fallback. Red-first 29/33 → 33/33 (original) and `EXPECTED RED 5/5` → guard 35/35, watch 26/26, observer 15 PASS; all targeted/repository gates and §3/§4 doc contracts green; fresh live V2 2.4.2 two-wave `LIVE PARTS PASS` on real root `ses_09a5cb51bffe2ApLdglC6mUUK6` (recorded 2026-12-16 attempt retained as superseded). Counters unchanged: 41 open / 43 done of 84. detail: docs/roadmap-detail/RM-054.md.
 - **2026-12-16** — re-rank pass (owner-deferred; handoff `.opencode/plans/next-impact-handoff.md`): repaired the record left by the 2026-12-11 closures — RM-075/RM-076 (status done) moved from the Now table to Done; counters corrected to 42 closed, 42 open of 84 rows (Done header read a stale 40 of 78); Now list 2-score order fixed (RM-035 before RM-081). Refresh: RM-011 and RM-040's dated gate (2026-11-01) passed while waiting (not delivered) — horizon Next→Now, status waiting→open, urgency 2→3 (RM-011 6→9; RM-040 4→6; RM-082's 2026-12-14 cost basis records the 5-hour spend picture, the dated keep/adjust entry is still owed); RM-030 notes 5/29 skills carry an inventory. Open-issue pass (10 open): #160 → RM-083 (bug, Now, 4, proposed); #130 → RM-084 (self-improvement, Now, 2, proposed); #113/#112/#92/#83/#57/#29 → existing RM-066/RM-065/RM-051/RM-028/RM-027/RM-018; #56 stays open as an upstream improvement candidate (RM-026 done, Decision 3); upgrade-available notifications #176/#192/#198/#212/#225 recorded in Skipped (owner-run upgrade flow, ADR-0017). No other re-scores (status unchanged). detail: docs/roadmap-detail/RM-083.md, RM-084.md.
 - **2026-12-11** — RM-076 CLOSED: the Phase 3 sweep is live. [Run 48841625326](https://github.com/hierovision/ai-framework/actions/runs/48841625326) is green — intake, four active-consumer audit legs, and the fleet report, with six 30-day sanitized artifacts. Environment `consumer-security` is main-only and carries two read-only per-owner credentials ([PR #219](https://github.com/hierovision/ai-framework/pull/219)); five RM-075 briefs pass `check_security_handoffs.py`; live posture passes for the framework and the fleet. The first live attempts exposed and fixed three defects: OSV’s 1000-query batch cap ([PR #220](https://github.com/hierovision/ai-framework/pull/220)), the snapshot-only CLI used by audit legs ([PR #221](https://github.com/hierovision/ai-framework/pull/221)), and a register gap that also surfaced two post-RM-075 advisories, now dated ([PR #222](https://github.com/hierovision/ai-framework/pull/222)). Two intake defects opened: RM-080 (trimmed OSV batch bodies hide severity/fixed; score 4) and RM-081 (pnpm v9 dev-scope mislabel; score 2). Open 42 → 43 (38 done of 81). detail: docs/roadmap-detail/RM-076.md
