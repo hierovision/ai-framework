@@ -381,3 +381,31 @@ step — do not publish around it.
 - [ ] The document fits in one sitting (typically 3–8 pages); sentences are
       plain, active, and one-idea each; no sentence needs its cross-reference
       to be understood.
+
+**Companion schema conformance (machine-readable)**
+
+Re-read both written companions and compare them line by line with the fixed
+schema in [artifact-schemas.md](artifact-schemas.md). A failed check returns
+to Step 8 — regenerate the companion from the schema, never publish around
+it.
+
+- [ ] `threat-model.yaml` declares the fixed identifier
+      `schema: threat-model/v1` and a `components:` list; it rejects
+      `schema_version` or any invented schema identifier.
+- [ ] `threat-model.json` declares `schema: threat-model-export/v1` and a
+      `components` array; it rejects `schema_version`.
+- [ ] Every required key from the reference is present in the YAML
+      (`schema`, `project`, `version`, `date`, `prose`, `model_status`,
+      `triage_policy`, `confidence`, `components`, `entry_points`,
+      `contract_dimensions`, `properties_provided`, `properties_disclaimed`,
+      `adversaries`, `dependencies`, `build_flags`, `known_misuses`,
+      `known_non_findings`, `downstream_responsibilities`, `dispositions`,
+      `disposition_precedence`, `open_questions`); lists are empty only where
+      the prose section is N/A with a reason, and the two disposition lists
+      match the closed enums verbatim.
+- [ ] The JSON export carries the export rules and limits: no
+      `triage_policy`, no disposition precedence, no disclaimer tiers, and no
+      open questions — it is never a triage input.
+- [ ] The prose binding matches: the YAML and JSON `prose.path` names the
+      prose and `prose.sha256` is the hash of the current prose bytes; if the
+      prose changed, regenerate both companions (back to Step 8).
