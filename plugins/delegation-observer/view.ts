@@ -178,10 +178,35 @@ export function footerStatus(rows: DelegateRow[]): string {
   return `delegates ${live.length} · ${parts.join(" · ")}`;
 }
 
+const SIDEBAR_MAX = 64;
+/** One code point plus `…`: the smallest recognizable truncated field. */
+const MARKED_PREFIX_MIN = 2;
+
+/**
+ * Clip `text` to at most `maxLength` JavaScript code units without splitting
+ * a surrogate pair. A clipped value ends in one `…`.
+ */
+function clipCodePoints(text: string, maxLength: number): string {
+  if (maxLength <= 0) return "";
+  if (text.length <= maxLength) return text;
+  const ellipsis = "…";
+  if (maxLength === 1) return ellipsis;
+  let out = "";
+  for (const char of text) {
+    if (out.length + char.length + ellipsis.length > maxLength) break;
+    out += char;
+  }
+  return `${out}${ellipsis}`;
+}
+
 /**
  * One compact line per eligible delegate, clipped so the sidebar never
  * reflows. Each line names the owning root's unique prefix (RM-074); stale
  * rows never render and the history count lives only in the panel.
+ *
+ * The full status and ` · <elapsed> · q<quiet>` suffix are reserved; under
+ * pressure the detail ellipsizes first, then the agent, and only then an
+ * overlong root label, never splitting a Unicode code point.
  */
 export function sidebarLines(rows: DelegateRow[], max: number = 8): string[] {
   const live = eligibleRows(rows).slice(0, max);
@@ -190,8 +215,42 @@ export function sidebarLines(rows: DelegateRow[], max: number = 8): string[] {
     const label = labels.get(row.rootID ?? "unresolved") ?? "unresolved";
     const mark = row.status === "waiting" || row.status === "warning" || row.status === "failed" ? "!" : "·";
     const detail = row.needsInput ?? row.phase;
-    const line = `${mark} [${label}] ${row.agent} ${row.status}: ${detail} · ${row.elapsed} · q${row.quiet}`;
-    return line.length <= 64 ? line : `${line.slice(0, 61)}...`;
+    const suffix = ` · ${row.elapsed} · q${row.quiet}`;
+    const full = `${mark} [${label}] ${row.agent} ${row.status}: ${detail}${suffix}`;
+    if (full.length <= SIDEBAR_MAX) return full;
+
+    // Fixed: mark, " [", "] ", " ", status, ": ", suffix.
+    const fixed = mark.length + 7 + row.status.length + suffix.length;
+    const budget = Math.max(0, SIDEBAR_MAX - fixed);
+    let labelPart = label;
+    let agentPart = row.agent;
+    let detailPart = detail;
+    const detailBudget = budget - labelPart.length - agentPart.length;
+    if (detailBudget >= 0) {
+      detailPart = clipCodePoints(detailPart, detailBudget);
+    } else {
+      detailPart = "";
+      const availableAgent = budget - labelPart.length;
+      const minAgent = Math.min(agentPart.length, MARKED_PREFIX_MIN);
+      if (availableAgent >= minAgent) {
+        agentPart = clipCodePoints(agentPart, availableAgent);
+      } else {
+        const minLabel = Math.min(labelPart.length, MARKED_PREFIX_MIN);
+        const labelBudgetWithFullAgent = budget - agentPart.length;
+        if (labelBudgetWithFullAgent >= minLabel) {
+          labelPart = clipCodePoints(labelPart, labelBudgetWithFullAgent);
+        } else {
+          const agentBudget = Math.min(
+            agentPart.length,
+            minAgent,
+            Math.max(0, budget - minLabel),
+          );
+          agentPart = clipCodePoints(agentPart, agentBudget);
+          labelPart = clipCodePoints(labelPart, Math.max(0, budget - agentPart.length));
+        }
+      }
+    }
+    return `${mark} [${labelPart}] ${agentPart} ${row.status}: ${detailPart}${suffix}`;
   });
 }
 

@@ -25,6 +25,7 @@ import {
   sidebarLines,
   visibleRows,
 } from "./view.ts";
+import type { DelegateRow } from "./view.ts";
 
 let clock = 1_000_000;
 const now = () => clock;
@@ -138,6 +139,234 @@ test("footer and sidebar summaries are compact and countable", () => {
   assert.match(lines[0], /waiting/);
   assert.match(lines[1], /implementer/);
   assert.ok(lines.every((l) => l.length <= 64));
+  assert.ok(lines[0].endsWith(" · 0s · q0s"), lines[0]);
+  assert.ok(lines[1].endsWith(" · 0s · q0s"), lines[1]);
+});
+
+function sidebarRow(overrides: Partial<DelegateRow> = {}): DelegateRow {
+  return {
+    sessionID: "ses_08",
+    parentID: "ses_08",
+    rootID: "ses_08",
+    via: "parent",
+    agent: "debugger",
+    task: "drill",
+    status: "running",
+    phase: "starting",
+    startedAt: 1_000_000,
+    elapsedMs: 12_000,
+    quietMs: 3_000,
+    elapsed: "12s",
+    quiet: "3s",
+    stale: false,
+    tokensIn: 0,
+    tokensOut: 0,
+    cost: 0,
+    warning: null,
+    needsInput: null,
+    terminal: null,
+    terminalAt: null,
+    ...overrides,
+  };
+}
+
+test("sidebar reserves elapsed and quiet when detail is long", () => {
+  const phase = `shell: printf ${"detail ".repeat(14)}end`;
+  assert.ok(phase.length > 64);
+  const row = sidebarRow({ phase, elapsed: "12s", quiet: "3s" });
+  const [line] = sidebarLines([row], 8);
+  assert.ok(line.length <= 64, line);
+  assert.ok(line.endsWith(" · 12s · q3s"), line);
+  assert.match(line, /\[ses_08\]/);
+  assert.match(line, /\bdebugger\b/);
+  assert.match(line, /\brunning:/);
+  assert.match(line, /…/);
+  assert.doesNotMatch(line, /\.\.\./);
+});
+
+test("sidebar keeps fitting rows and needs-input detail intact", () => {
+  const short = sidebarRow({
+    sessionID: "ses_ro", rootID: "ses_ro", agent: "implementer",
+    status: "running", phase: "starting", elapsed: "1m02s", quiet: "3s",
+  });
+  const [shortLine] = sidebarLines([short], 8);
+  assert.equal(shortLine, "· [ses_ro] implementer running: starting · 1m02s · q3s");
+  assert.equal(shortLine.length, 54);
+
+  const waiting = sidebarRow({
+    sessionID: "ses_wa", rootID: "ses_wa", agent: "reviewer",
+    status: "waiting", phase: "shell: competing phase",
+    needsInput: "permission: read x", elapsed: "5s", quiet: "2s",
+  });
+  const [waitLine] = sidebarLines([waiting], 8);
+  assert.ok(waitLine.length <= 64, waitLine);
+  assert.match(waitLine, /^! \[ses_wa\] reviewer waiting: permission: read x/);
+  assert.equal(waitLine.includes("shell: competing phase"), false);
+  assert.ok(waitLine.endsWith(" · 5s · q2s"), waitLine);
+
+  const unknown = sidebarRow({
+    sessionID: "ses_un", rootID: "ses_un", agent: "debugger",
+    status: "running", phase: "starting", elapsed: "—", quiet: "—",
+  });
+  const [unknownLine] = sidebarLines([unknown], 8);
+  assert.ok(unknownLine.endsWith(" · — · q—"), unknownLine);
+  assert.match(unknownLine, /q—/);
+  assert.doesNotMatch(unknownLine, /q\d/);
+});
+
+test("sidebar keeps attention and terminal timing coherent", () => {
+  const longDetail = `shell: ${"work ".repeat(20)}done`;
+  const cases = [
+    { status: "warning", mark: /^! /, elapsed: "45s", quiet: "10s" },
+    { status: "failed", mark: /^! /, elapsed: "2m05s", quiet: "1m" },
+    { status: "completed", mark: /^· /, elapsed: "3m10s", quiet: "4m30s" },
+  ];
+  for (const c of cases) {
+    const row = sidebarRow({
+      sessionID: `ses_${c.status}`, rootID: `ses_${c.status}`,
+      agent: "debugger", status: c.status as DelegateRow["status"],
+      phase: longDetail, elapsed: c.elapsed, quiet: c.quiet,
+    });
+    const [line] = sidebarLines([row], 8);
+    assert.ok(line.length <= 64, `${c.status}: ${line}`);
+    assert.match(line, c.mark, c.status);
+    assert.ok(line.includes(` ${c.status}:`), `${c.status}: ${line}`);
+    assert.ok(line.endsWith(` · ${c.elapsed} · q${c.quiet}`), `${c.status}: ${line}`);
+    assert.match(line, /…/, c.status);
+    assert.doesNotMatch(line, /\.\.\./, c.status);
+  }
+});
+
+test("sidebar bounds adversarial fields without breaking Unicode", () => {
+  const longPhase = `phase: ${"p".repeat(120)}`;
+  const longAgent = `agent-${"a".repeat(100)}`;
+  const longNeeds = `permission: ${"n".repeat(100)}`;
+  const sharedRoot = `root-${"r".repeat(80)}`;
+  const rootA = `${sharedRoot}-a`;
+  const rootB = `${sharedRoot}-b`;
+  const emojiPhase = `工具: ${"调试🚀".repeat(30)}`;
+  const emojiAgent = "🚀".repeat(40);
+  const cases = [
+    {
+      name: "overlong phase",
+      rows: [sidebarRow({
+        phase: longPhase, agent: "implementer", rootID: "ses_08",
+        elapsed: "12s", quiet: "3s",
+      })],
+      include: ["[ses_08]", "implementer", "running:", "phase:", "…"],
+      exclude: [],
+    },
+    {
+      name: "overlong agent",
+      rows: [sidebarRow({
+        agent: longAgent, phase: "working", rootID: "ses_0b",
+        elapsed: "2m05s", quiet: "1m30s",
+      })],
+      include: ["[ses_0b]", "agent-", "running:", "…"],
+      exclude: [longAgent],
+    },
+    {
+      name: "overlong needs input",
+      rows: [sidebarRow({
+        status: "waiting", needsInput: longNeeds, phase: "shell: competing",
+        agent: "implementer", rootID: "ses_0c", elapsed: "45s", quiet: "10s",
+      })],
+      include: ["!", "[ses_0c]", "implementer", "waiting:", "permission:", "…"],
+      exclude: [longNeeds, "shell: competing"],
+    },
+    {
+      name: "overlong root labels",
+      rows: [
+        sidebarRow({
+          sessionID: "ses_09", rootID: rootA, agent: "implementer",
+          phase: "working", elapsed: "2m05s", quiet: "1m30s",
+        }),
+        sidebarRow({
+          sessionID: "ses_0a", rootID: rootB, agent: "implementer",
+          phase: "working", elapsed: "2m05s", quiet: "1m30s",
+        }),
+      ],
+      include: ["[root-", "implementer", "running:", "…"],
+      exclude: [rootA, rootB],
+    },
+    {
+      name: "longest status and long durations",
+      rows: [sidebarRow({
+        status: "completed", agent: "reviewer", phase: longPhase,
+        rootID: "ses_co", elapsed: "12h05m", quiet: "5h30m",
+      })],
+      include: ["[ses_co]", "reviewer", "completed:", "…", " · 12h05m · q5h30m"],
+      exclude: [],
+    },
+    {
+      name: "CJK and emoji detail",
+      rows: [sidebarRow({
+        phase: emojiPhase, agent: "debugger", rootID: "ses_0e",
+        elapsed: "12s", quiet: "3s",
+      })],
+      include: ["[ses_0e]", "debugger", "running:", "工具:", "…"],
+      exclude: [],
+    },
+    {
+      name: "emoji agent",
+      rows: [sidebarRow({
+        agent: emojiAgent, phase: "working", rootID: "ses_0f",
+        elapsed: "12s", quiet: "3s",
+      })],
+      include: ["[ses_0f]", "🚀", "running:", "…"],
+      exclude: [emojiAgent],
+    },
+  ];
+  for (const c of cases) {
+    const lines = sidebarLines(c.rows, 8);
+    assert.equal(lines.length, c.rows.length, c.name);
+    for (const [i, line] of lines.entries()) {
+      const row = c.rows[i];
+      assert.ok(line.length <= 64, `${c.name}: ${line}`);
+      assert.ok(line.endsWith(` · ${row.elapsed} · q${row.quiet}`),
+        `${c.name}: ${line}`);
+      assert.ok(line.includes(` ${row.status}:`), `${c.name}: ${line}`);
+      assert.equal(line.includes("..."), false, `${c.name}: ${line}`);
+      assert.match(line, /…/, c.name);
+      for (const text of c.include) {
+        assert.ok(line.includes(text), `${c.name}: missing ${text}: ${line}`);
+      }
+      for (const text of c.exclude) {
+        assert.equal(line.includes(text), false, `${c.name}: leaked ${text}: ${line}`);
+      }
+      assert.equal(Buffer.from(line, "utf8").toString("utf8"), line,
+        `${c.name}: invalid UTF-8`);
+    }
+  }
+});
+
+test("sidebar metric reservation preserves cap and stale filtering", () => {
+  const rows = [
+    sidebarRow({
+      sessionID: "e1", rootID: "ses_rt", agent: "first", status: "running",
+      phase: "one", elapsed: "10s", quiet: "1s",
+    }),
+    sidebarRow({
+      sessionID: "s1", rootID: "ses_rt", agent: "stale", status: "completed",
+      phase: "old", elapsed: "40s", quiet: "4s", stale: true,
+    }),
+    sidebarRow({
+      sessionID: "e2", rootID: "ses_rt", agent: "second", status: "running",
+      phase: "two", elapsed: "20s", quiet: "2s",
+    }),
+    sidebarRow({
+      sessionID: "e3", rootID: "ses_rt", agent: "third", status: "running",
+      phase: "three", elapsed: "30s", quiet: "3s",
+    }),
+  ];
+  const lines = sidebarLines(rows, 2);
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /first/);
+  assert.match(lines[1], /second/);
+  assert.equal(lines.some((line) => line.includes("stale") || line.includes("third")), false);
+  assert.ok(lines[0].endsWith(" · 10s · q1s"), lines[0]);
+  assert.ok(lines[1].endsWith(" · 20s · q2s"), lines[1]);
+  assert.ok(lines.every((line) => line.length <= 64));
 });
 
 test("footer is empty when nothing is delegated", () => {
