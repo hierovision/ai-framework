@@ -45,7 +45,7 @@ names (resolved against **this skill's own directory — not the project's**):
   the four self-check gates. Read at Step 6 and again at Step 9.
 - [references/artifact-schemas.md](references/artifact-schemas.md) — the fixed
   `threat-model.yaml` schema and the `threat-model.json` export shape. Read at
-  Step 8.
+  Step 8 (blocking, before writing either companion) and re-checked at Step 9.
 - [references/triage.md](references/triage.md) — routing algorithm, the
   closed disposition set, precedence, the closure constraint, and the triage
   record shape. Read in the triage pass.
@@ -245,6 +245,15 @@ model.
 
 ### Step 8 — Emit threat-model.yaml and threat-model.json
 
+**Blocking schema checkpoint — before writing either companion.** Open and
+read [references/artifact-schemas.md](references/artifact-schemas.md) in this
+pass; do not write `threat-model.yaml` or `threat-model.json` from memory or
+from the prose alone. The companions use the fixed schemas in that reference:
+the YAML carries `schema: threat-model/v1` and a `components:` list; the JSON
+carries `schema: threat-model-export/v1` and a `components` array. Reject
+`schema_version` or any other invented schema identifier — the fixed
+identifiers, required keys, and export limits are the contract.
+
 Derive the structured index per
 [references/artifact-schemas.md](references/artifact-schemas.md): required
 keys, provenance `kind` on every claim, the closed disposition list and its
@@ -266,7 +275,14 @@ Run the four gates in
 [references/artifact-contract.md](references/artifact-contract.md) —
 provenance and authority, coverage, triage readiness, style and scope. Fix
 every failure and re-run; a publication with a failed gate is not a model.
-Then **STOP**:
+
+Then run the post-write machine-readable recheck: re-read both written
+companions and confirm each against
+[references/artifact-schemas.md](references/artifact-schemas.md) — the YAML
+has `schema: threat-model/v1` and `components:`, the JSON has
+`schema: threat-model-export/v1` and `components`, neither uses
+`schema_version`, and both carry the required keys and the matching prose
+`sha256`. A mismatch returns to Step 8. Then **STOP**:
 
 - Zero source edits, zero execution, no fixes — findings and code changes are
   the siblings' work.
