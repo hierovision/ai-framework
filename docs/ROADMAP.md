@@ -1,7 +1,7 @@
 ---
 title: ai-framework Roadmap
 established: 2026-08-28
-last_triaged: 2026-12-19
+last_triaged: 2026-12-20
 rubric: impact-urgency   # switched from priority-1-5-composite on 2026-10-11 (RM-053 contract); prior scores preserved per row
 threshold: null   # no cut threshold in effect
 sources:
@@ -17,7 +17,7 @@ sources:
 
 # ai-framework Roadmap
 
-> Last triaged: 2026-12-19 · Rubric: impact-urgency (1–3 each; Score = Impact × Urgency) · Schema per skills/triaging-requirements/references/roadmap-format.md (merged 2026-10-11, PR #111)
+> Last triaged: 2026-12-20 · Rubric: impact-urgency (1–3 each; Score = Impact × Urgency) · Schema per skills/triaging-requirements/references/roadmap-format.md (merged 2026-10-11, PR #111)
 
 ## Summary
 
@@ -43,8 +43,8 @@ and eval-isolation follow-ups landed 2026-12-15, and the 2026-12-16 pass moves
 the done consumer-security rows (RM-075/RM-076) from the Now table to Done,
 promotes the overdue dated reviews (RM-011/RM-040) to Now, and ingests the two
 open issue-tracker items (RM-083 ← #160, RM-084 ← #130). 2026-12-19 adds RM-085,
-the owner-accepted follow-up from the weekly-eval-recovery GitHub proof. Open 42 /
-done 43 of 85 rows.
+the owner-accepted follow-up from the weekly-eval-recovery GitHub proof; 2026-12-20 adds
+RM-086 (owner-reported sidebar metric clipping). Open 43 / done 43 of 86 rows.
 
 Maturity baseline: Level 2–3 (Defined), trending. Target: Level 4
 (Operated / Capable) on speed and quality.
@@ -63,12 +63,12 @@ scoring uses the Rex Black rubric.
 - Detail files: per-ID provenance at docs/roadmap-detail/<ID>.md (relocated byte-exact 2026-10-11; owner ruling: no massive detail in the roadmap). Referenced from each row's Notes; consumed at design passes; pruned by the quarterly ALM review.
 - "plan" = `docs/maturity-plan.md`; issue refs = `hierovision/ai-framework#NN`.
 
-## Priority order (1–42)
+## Priority order (1–43)
 One list per horizon, rank order. Every line: `[ID](detail) (score) —
 title`. IDs link to that row's full record in `docs/roadmap-detail/`.
 Score = Impact × Urgency. `— in progress` marks the row under work.
 
-### Now (23)
+### Now (24)
 
 - [RM-011](docs/roadmap-detail/RM-011.md) (9) — Drift detection + quarterly ALM reviews
 - [RM-018](docs/roadmap-detail/RM-018.md) (6) — Next.js + Supabase stack reference for `designing-architecture`
@@ -90,6 +90,7 @@ Score = Impact × Urgency. `— in progress` marks the row under work.
 - [RM-072](docs/roadmap-detail/RM-072.md) (4) — Delegation observer milestone noise — coalesce routine milestones in the TUI strip
 - [RM-080](docs/roadmap-detail/RM-080.md) (4) — OSV batch responses are trimmed — severity and fixed versions are lost at intake
 - [RM-083](docs/roadmap-detail/RM-083.md) (4) — `auditing-accessibility` axe-core injection fails on static pages (`window.axe` missing)
+- [RM-086](docs/roadmap-detail/RM-086.md) (4) — Delegation sidebar line clips elapsed/quiet metrics behind a long phase text
 - [RM-035](docs/roadmap-detail/RM-035.md) (2) — Cite exact ADR filenames in plans and dispatch prompts
 - [RM-081](docs/roadmap-detail/RM-081.md) (2) — pnpm v9 lock scanning mislabels dev dependencies as runtime
 - [RM-084](docs/roadmap-detail/RM-084.md) (2) — Delegated-result contract — classify provider content-filter finishes from the session store
@@ -146,6 +147,7 @@ Score = Impact × Urgency. `— in progress` marks the row under work.
 | RM-072 | Delegation observer milestone noise — coalesce routine milestones in the TUI strip | — | Now | observability | 2 | 2 | 4 | open | A multi-delegate session shows at most one strip line per delegate per meaningful state change; routine milestones stop producing standalone lines, while attention and terminal milestones remain visible. | — | owner report 2026-11-06 (two-subagent session) | fired 2026-11-06 (15+ `delegation-observer milestone` lines with no state/value); fix belongs in the observer's emission/coalescing or the TUI strip; RM-069/RM-070 semantics unchanged. detail: docs/roadmap-detail/RM-072.md. |
 | RM-080 | OSV batch responses are trimmed — severity and fixed versions are lost at intake | — | Now | evaluation | 2 | 2 | 4 | open | Every dependency finding carries its real severity and fixed version, and a high-severity fixture makes the threshold gate fail. | — | live dispatch 2026-12-11 (run 48841625326) | OSV `/v1/querybatch` returns `{id, modified}` for GHSA-sourced entries; the sweep records `severity: unknown` and `fixed: []`, so `--fail-on high,critical` cannot see dependency severity. Coverage still blocks undisposed findings. detail: docs/roadmap-detail/RM-080.md |
 | RM-083 | `auditing-accessibility` axe-core injection fails on static pages (`window.axe` missing) | — | Now | bug | 2 | 2 | 4 | proposed | Every static/pre-rendered page audits through the documented harness with a schema-versioned report.json, and an injection failure is reported distinctly from a dependency-resolution gap. | — | hierovision/ai-framework#160 | filed 2026-11-07 (paragon legal pages); the init-script appends the axe script to document.documentElement before head/body exist, so it never executes; option 1 fix verified locally on four runs (no rule suppressed). detail: docs/roadmap-detail/RM-083.md |
+| RM-086 | Delegation sidebar line clips elapsed/quiet metrics behind a long phase text | — | Now | observability | 2 | 2 | 4 | open | The sidebar delegate line always shows the elapsed and quiet metrics within its 64-character budget (phase detail truncated first), with a regression test on a long-phase row. | — | owner report 2026-12-20 (TUI sidebar screenshot); `plugins/delegation-observer/view.ts:194` | fired 2026-12-20: `sidebarLines` composes `status: <phase> · <elapsed> · q<quiet>` and hard-clips the whole line at 64 chars, so a long `phase` (current tool text) cuts elapsed/quiet off the right sidebar; the Delegates panel shows elapsed/quiet/tokens/cost, the sidebar line shows no metrics once clipped (reproduced: 64-char line ends `boun...`). detail: docs/roadmap-detail/RM-086.md |
 | RM-035 | Cite exact ADR filenames in plans and dispatch prompts | — | Now | self-improvement | 1 | 2 | 2 | open | Plans and dispatch prompts cite exact ADR filenames — zero glob-recovery on first read. | — | RM-031 candidate `adr-reference-by-number-not-path` (`.scratch/skill-gap-analysis/subagent-issues.md`, 2026-09-27) | fired 2026-09-27. prev: 4 (priority-1-5-composite); detail: docs/roadmap-detail/RM-035.md. |
 | RM-081 | pnpm v9 lock scanning mislabels dev dependencies as runtime | — | Now | evaluation | 2 | 1 | 2 | open | A pnpm v9 fixture marks a dev-only package as `dev`, and paragon’s minimatch records scope `dev` in the sweep. | — | live dispatch 2026-12-11 (run 48841625326) | The reader looks for per-entry `dev:` flags that pnpm v9 no longer emits where expected; the register mirrors the wrong scope. detail: docs/roadmap-detail/RM-081.md |
 | RM-084 | Delegated-result contract — classify provider content-filter finishes from the session store (no blind retry) | — | Now | self-improvement | 2 | 1 | 2 | proposed | A provider content-filter finish is classified from the session store (`finish=content-filter`, output tokens 0), retried once with the same prompt, then vehicle-switched or taken over inline — recorded by class, never a reword-as-fix. | — | hierovision/ai-framework#130 | filed 2026-10-25 (paragon implementer session; 1 content-filter finish in 38,416 stored messages); the delegated-result failure table recognizes only transient/deterministic and the signal exists only in opencode.db; proposes a `provider-content-filter` class + read-only lookup recipe. detail: docs/roadmap-detail/RM-084.md |
@@ -189,7 +191,7 @@ None (threshold: null).
 
 ## Done
 
-Newest first; 43 closed, 42 open (85 rows). The table carries the one-line delivered outcome; full provenance lives in docs/roadmap-detail/<ID>.md.
+Newest first; 43 closed, 43 open (86 rows). The table carries the one-line delivered outcome; full provenance lives in docs/roadmap-detail/<ID>.md.
 
 | ID | Title | Outcome | Horizon | Category | Impact | Urgency | Score | Status | Success measure | Blocked-by | Sources | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -260,6 +262,7 @@ Resolved 2026-10-09 — Decision 5 (user call): **RM-011 — first review dated.
 
 ## Triage log
 
+- **2026-12-20** — RM-086 added from the owner's report (TUI sidebar screenshot: right-hand Delegates line showed only `[ses_08] debugger running: shell: printf '%s CALL begin bou...` with no elapsed or quiet time). Cause: `plugins/delegation-observer/view.ts::sidebarLines` composes `mark [label] agent status: <phase> · <elapsed> · q<quiet>` and hard-clips the whole line to 64 chars, so a long phase (the current tool text) eats the metric suffix; `projectDelegate` computes elapsedMs/quietMs and the Delegates panel shows them, but no test pins metrics across clipping. Now, observability, Impact 2 × Urgency 2 = 4. Open 42 → 43 (43 done of 86). detail: docs/roadmap-detail/RM-086.md
 - **2026-12-19** — RM-085 added (owner-accepted follow-up from the `weekly-eval-recovery` AC4 proof, GitHub run [50337557938](https://github.com/hierovision/ai-framework/actions/runs/50337557938), `workflow_dispatch` on main `e27c0f9`): the multi-eval lane switch fired at 17:05:11Z (`opencode-go/deepseek-v4.1-flash` → `deepseek/deepseek-flash`, evidence lane stall) with `terminal_infra []` and `quarantine_flips []` and 9/10 PASS; the `modeling-threats#1` fallback re-attempt returned a final content failure — missing `['schema:', 'components:']` in threat-model.yaml / `['components']` in threat-model.json (wrote `schema_version:`, no `components:`; the stream never reads `references/artifact-schemas.md`). Owner directive 2026-12-19: investigate and fix immediately as a separate follow-up. Now, evaluation, Impact 2 × Urgency 3 = 6. Open 41 → 42 (43 done of 85). detail: docs/roadmap-detail/RM-085.md
 - **2026-12-17** — RM-054 CLOSED ([PR #233](https://github.com/hierovision/ai-framework/pull/233), `feat/rm-054-session-guard-multi-wave`): session-guard supervision and budget are scoped to one dispatch wave by an immutable inclusive watermark (`--watermark-ms` override, startup default; `watermark_ms` + scoped `nodes` in `--json`; `--budget-minutes` measured from the watermark with 0 disabling), §5 documents one guard per wave, observe `--watch` lifetime vs `--wrap`, and the dated 2026-12-16 accept-as-designed no-`--root-pid` kill-authority contract. The re-plan adds the shared V2 2.4.2 `session_part` reader in `scripts/opencode_v2.py` (normalized rows authoritative per message, inline `content` fallback, `name`→`tool`, complete `state`, per-part `time_created`/`time_updated`, message `finish`→`step-finish`) and removes the narrow `session_guard.result_text` fallback. Red-first 29/33 → 33/33 (original) and `EXPECTED RED 5/5` → guard 35/35, watch 26/26, observer 15 PASS; all targeted/repository gates and §3/§4 doc contracts green; fresh live V2 2.4.2 two-wave `LIVE PARTS PASS` on real root `ses_09a5cb51bffe2ApLdglC6mUUK6` (recorded 2026-12-16 attempt retained as superseded). Counters unchanged: 41 open / 43 done of 84. detail: docs/roadmap-detail/RM-054.md.
 - **2026-12-16** — re-rank pass (owner-deferred; handoff `.opencode/plans/next-impact-handoff.md`): repaired the record left by the 2026-12-11 closures — RM-075/RM-076 (status done) moved from the Now table to Done; counters corrected to 42 closed, 42 open of 84 rows (Done header read a stale 40 of 78); Now list 2-score order fixed (RM-035 before RM-081). Refresh: RM-011 and RM-040's dated gate (2026-11-01) passed while waiting (not delivered) — horizon Next→Now, status waiting→open, urgency 2→3 (RM-011 6→9; RM-040 4→6; RM-082's 2026-12-14 cost basis records the 5-hour spend picture, the dated keep/adjust entry is still owed); RM-030 notes 5/29 skills carry an inventory. Open-issue pass (10 open): #160 → RM-083 (bug, Now, 4, proposed); #130 → RM-084 (self-improvement, Now, 2, proposed); #113/#112/#92/#83/#57/#29 → existing RM-066/RM-065/RM-051/RM-028/RM-027/RM-018; #56 stays open as an upstream improvement candidate (RM-026 done, Decision 3); upgrade-available notifications #176/#192/#198/#212/#225 recorded in Skipped (owner-run upgrade flow, ADR-0017). No other re-scores (status unchanged). detail: docs/roadmap-detail/RM-083.md, RM-084.md.
