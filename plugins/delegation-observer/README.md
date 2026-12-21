@@ -170,6 +170,16 @@ attention titles and message bodies name the full owning root, so root B's
 milestone is never labelled root A. The server's synthetic wake text is
 unchanged.
 
+Each eligible sidebar line reads
+`<mark> [<root>] <agent> <status>: <detail> · <elapsed> · q<quiet>`, where
+`<detail>` is `needsInput ?? phase`, elapsed is the time since the delegate
+started, and `q` is quiet time since `lastActivityAt` (an unknown duration
+renders `—`, so `q—` is not numeric). The 64-code-unit line reserves the full
+status and the ` · <elapsed> · q<quiet>` suffix; when the line must shrink,
+detail is ellipsized first, then the agent, and only then an overlong root
+label, with one `…` and never a split Unicode code point. Tokens and cost
+remain in the Delegates panel, not the sidebar strip.
+
 ## Progress-aware thrash
 
 A loop is counted over a canonical fingerprint of the **complete tool input**
