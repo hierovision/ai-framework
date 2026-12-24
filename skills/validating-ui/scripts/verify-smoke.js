@@ -16,10 +16,18 @@
 //                  text; missing required args exit 2; parseArgs maps
 //                  every flag (guards the CLI surface that runSmoke
 //                  driving never reaches)
+//   journey-contract -> deterministic journey gate positives (role /
+//                  testid / comment-only waitForTimeout mention) and
+//                  negatives (missing file, wrong suffix, syntax error,
+//                  missing async run export, no selector, actual
+//                  waitForTimeout) exit nonzero with named errors
+//   defer       -> validate-before-write: a missing or invalid journey
+//                  exits nonzero and writes no DEFERRED.md; a valid
+//                  journey writes only the required record fields
 // Usage:
 //   node verify-smoke.js <state>       # one state
 //   node verify-smoke.js --all         # every state; exit 0 iff all pass
-import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -32,6 +40,37 @@ const FIXTURE = join(SKILL_ROOT, "evals", "fixtures", "smoke-basic");
 const JOURNEY = join(FIXTURE, "journey.mjs");
 const ALLOWLIST = join(FIXTURE, "allowlist.json");
 const BAD_EVIDENCE = join(FIXTURE, "bad-evidence.json");
+const JOURNEY_CONTRACT = join(SKILL_ROOT, "scripts", "journey-contract.mjs");
+
+function runContract(args) {
+  try {
+    const stdout = execFileSync(process.execPath, [JOURNEY_CONTRACT, ...args], {
+      encoding: "utf-8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 30000,
+    });
+    return { status: 0, stdout: String(stdout ?? ""), stderr: "" };
+  } catch (e) {
+    return {
+      status: typeof e.status === "number" ? e.status : -1,
+      stdout: String(e.stdout ?? ""),
+      stderr: String(e.stderr ?? ""),
+      message: String(e.message ?? ""),
+    };
+  }
+}
+
+function contractText(res) {
+  return `${res.stdout}\n${res.stderr}\n${res.message ?? ""}`;
+}
+
+function contractJsonOk(res) {
+  try {
+    return JSON.parse(res.stdout).ok === true;
+  } catch {
+    return false;
+  }
+}
 
 function validateEvidence(a) {
   const bad = [];
@@ -154,6 +193,198 @@ const CHECKS = {
     if (!parseOk) log(`usage: parseArgs mis-mapped: ${JSON.stringify(parsed)}`);
     return helpOk && missingOk && parseOk;
   },
+  "journey-contract": async (log) => {
+    if (!existsSync(JOURNEY_CONTRACT)) {
+      log(`journey-contract.mjs capability missing: ${JOURNEY_CONTRACT}`);
+      return false;
+    }
+    const root = mkdtempSync(join(tmpdir(), "validating-ui-journey-"));
+    const mk = (name, content) => {
+      const p = join(root, name);
+      writeFileSync(p, content);
+      return p;
+    };
+    const validRole = mk(
+      "role.journey.mjs",
+      'export async function run(page) {\n' +
+      '  await page.goto("/");\n' +
+      '  await page.getByRole("button", { name: "Open" }).click();\n' +
+      '}\n',
+    );
+    const validTestid = mk(
+      "testid.journey.mjs",
+      'export async function run(page) {\n' +
+      '  await page.goto("/");\n' +
+      '  await page.getByTestId("save").click();\n' +
+      '}\n',
+    );
+    const commentDelay = mk(
+      "comment.journey.mjs",
+      '// Never call waitForTimeout(...); condition waits only.\n' +
+      'export async function run(page) {\n' +
+      '  await page.goto("/");\n' +
+      '  await page.getByRole("button", { name: "Open" }).click();\n' +
+      '}\n',
+    );
+    const wrongSuffix = mk(
+      "wrong.js",
+      'export async function run(page) {\n' +
+      '  await page.getByRole("button").click();\n' +
+      '}\n',
+    );
+    const syntaxError = mk(
+      "syntax.journey.mjs",
+      'export async function run(page) {\n  await page.goto("/" \n}\n',
+    );
+    const notAsync = mk(
+      "not-async.journey.mjs",
+      'export function run(page) {\n  return page.goto("/");\n}\n',
+    );
+    const noSelector = mk(
+      "no-selector.journey.mjs",
+      'export async function run(page) {\n' +
+      '  await page.goto("/");\n' +
+      '  await page.locator(".css-only").click();\n' +
+      '}\n',
+    );
+    const fixedDelay = mk(
+      "delay.journey.mjs",
+      'export async function run(page) {\n' +
+      '  await page.goto("/");\n' +
+      '  await page.getByRole("button").click();\n' +
+      '  await page.waitForTimeout(500);\n' +
+      '}\n',
+    );
+    const missingFile = join(root, "absent.journey.mjs");
+
+    const failures = [];
+    const expectOk = (label, journey) => {
+      const res = runContract(["check", "--journey", journey]);
+      if (res.status !== 0 || !contractJsonOk(res)) {
+        failures.push(
+          `${label}: expected exit 0 + ok:true, got status=${res.status} output=${contractText(res).slice(0, 200)}`,
+        );
+      }
+    };
+    const expectNamedError = (label, journey, needle) => {
+      const res = runContract(["check", "--journey", journey]);
+      const text = contractText(res);
+      if (res.status === 0) failures.push(`${label}: expected nonzero, got 0`);
+      if (!text.includes(needle)) {
+        failures.push(`${label}: missing named error ${JSON.stringify(needle)} in ${text.slice(0, 200)}`);
+      }
+    };
+
+    expectOk("valid role selector", validRole);
+    expectOk("valid testid selector", validTestid);
+    expectOk("comment-only waitForTimeout mention", commentDelay);
+    expectNamedError("missing file", missingFile, "missing journey file");
+    expectNamedError("wrong suffix", wrongSuffix, ".journey.mjs suffix");
+    expectNamedError("syntax error", syntaxError, "journey syntax error");
+    expectNamedError("missing async run export", notAsync, "named async run");
+    expectNamedError("no role/testid selector", noSelector, "getByRole(...) or getByTestId(...)");
+    expectNamedError("actual waitForTimeout call", fixedDelay, "must not call waitForTimeout(...)");
+
+    const noArg = runContract(["check"]);
+    if (noArg.status !== 2 || !contractText(noArg).includes("missing required: --journey")) {
+      failures.push(
+        `missing --journey: expected exit 2 with named missing arg, got status=${noArg.status} output=${contractText(noArg).slice(0, 200)}`,
+      );
+    }
+
+    for (const f of failures) log(`journey-contract: ${f}`);
+    return failures.length === 0;
+  },
+  defer: async (log) => {
+    if (!existsSync(JOURNEY_CONTRACT)) {
+      log(`journey-contract.mjs capability missing: ${JOURNEY_CONTRACT}`);
+      return false;
+    }
+    const root = mkdtempSync(join(tmpdir(), "validating-ui-journey-defer-"));
+    const validJourney = join(root, "valid.journey.mjs");
+    writeFileSync(
+      validJourney,
+      'export async function run(page) {\n' +
+      '  await page.goto("/");\n' +
+      '  await page.getByRole("button", { name: "Open" }).click();\n' +
+      '}\n',
+    );
+    const invalidJourney = join(root, "invalid.journey.mjs");
+    writeFileSync(
+      invalidJourney,
+      'export async function run(page) {\n' +
+      '  await page.goto("/");\n' +
+      '  await page.locator(".css-only").click();\n' +
+      '}\n',
+    );
+    const missingJourney = join(root, "absent.journey.mjs");
+    const failures = [];
+    const expectRefused = (label, journey, outDir, needle) => {
+      const res = runContract([
+        "defer", "--journey", journey, "--target", "http://localhost:3001",
+        "--out", outDir, "--reason", "self-check refusal case",
+      ]);
+      const text = contractText(res);
+      if (res.status === 0) failures.push(`${label}: expected nonzero, got 0`);
+      if (existsSync(join(outDir, "DEFERRED.md"))) {
+        failures.push(`${label}: unexpectedly wrote DEFERRED.md`);
+      }
+      if (!text.includes(needle)) {
+        failures.push(`${label}: missing named error ${JSON.stringify(needle)} in ${text.slice(0, 200)}`);
+      }
+    };
+
+    expectRefused(
+      "defer without journey",
+      missingJourney,
+      join(root, "out-missing"),
+      "missing journey file",
+    );
+    expectRefused(
+      "defer with invalid journey",
+      invalidJourney,
+      join(root, "out-invalid"),
+      "getByRole(...) or getByTestId(...)",
+    );
+
+    const outValid = join(root, "out-valid");
+    const reason = "real browser unavailable in self-check";
+    const res = runContract([
+      "defer", "--journey", validJourney, "--target", "http://localhost:3001",
+      "--out", outValid, "--reason", reason,
+    ]);
+    if (res.status !== 0 || !contractJsonOk(res)) {
+      failures.push(
+        `valid defer: expected exit 0 + ok:true, got status=${res.status} output=${contractText(res).slice(0, 200)}`,
+      );
+    }
+    const record = join(outValid, "DEFERRED.md");
+    if (!existsSync(record)) {
+      failures.push("valid defer: DEFERRED.md not written");
+    } else {
+      const content = readFileSync(record, "utf-8");
+      const today = new Date().toISOString().slice(0, 10);
+      for (const [field, value] of [
+        ["date", today],
+        ["target", "http://localhost:3001"],
+        ["journey", validJourney],
+        ["reason", reason],
+      ]) {
+        if (!content.includes(value)) {
+          failures.push(`valid defer: DEFERRED.md missing ${field} (${value})`);
+        }
+      }
+      if (!content.toLowerCase().includes("not clean")) {
+        failures.push("valid defer: DEFERRED.md must not claim a clean runtime verdict");
+      }
+      const names = readdirSync(outValid).sort();
+      if (names.join(",") !== "DEFERRED.md") {
+        failures.push(`valid defer: unexpected artifacts ${JSON.stringify(names)}`);
+      }
+    }
+    for (const f of failures) log(`defer: ${f}`);
+    return failures.length === 0;
+  },
 };
 
 const stateArg = process.argv[2];
@@ -188,6 +419,8 @@ try {
     pageerror: "harness blocked (exit non-zero), message text in report",
     "bad-evidence": "malformed artifact rejected by the validator",
     usage: "CLI contract holds (--help exit 0, missing-required exit 2, parseArgs mapping)",
+    "journey-contract": "journey gate positives pass and each invalid class fails closed with a named error",
+    defer: "validate-before-write: invalid journey writes nothing; valid defer writes only the required DEFERRED.md fields",
   };
   console.log(`${ok ? "PASS" : "FAIL"}  ${stateArg} — ${verdicts[stateArg]}`);
   process.exit(ok ? 0 : 1);

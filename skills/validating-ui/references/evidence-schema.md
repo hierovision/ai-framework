@@ -5,6 +5,7 @@
 - evidence.json schema (validating-ui)
 - Allowlist format and discipline
 - Journey-module contract (the `run(page)` function)
+- Journey-contract gate and DEFERRED.md record
 - Harness CLI surface (local-override points)
 
 ## evidence.json schema
@@ -99,6 +100,48 @@ Rules:
 4. **No-visible-UI skip**: if the change has no visible UI, the skill
    skips the step with an explicit "no visible UI" note (it does not run
    the harness).
+
+## Journey-contract gate and DEFERRED.md record
+
+**Ordering and scope.** Step 3 is a blocking prerequisite for both
+executed and deferred runs and produces
+`<project>/.opencode/smoke/<plan-slug>.journey.mjs` before Step 4 or any
+deferral. If the app, the project e2e spec, the dev server, Playwright, or
+Chromium is unavailable, author the journey from the plan ACs and record
+the selector assumptions; unavailability never skips Step 3. Only Step 4's
+real-browser execution and the runtime-evidence-dependent Steps 5–6 are
+DEFERRED; never journey authoring (Step 3) or the explicit Step 7
+residual.
+
+**Mechanical check.** Run
+
+```
+node scripts/journey-contract.mjs check --journey <path>
+```
+
+and require exit 0 before Step 4 or any deferral. The checker is
+mechanical: it requires a `.journey.mjs` suffix, JavaScript syntax
+accepted by `node --check`, a named async `run` export, at least one
+actual `getByRole(...)` or `getByTestId(...)` call, and no actual
+`waitForTimeout(...)` call (comments mentioning it are ignored). It does
+not import Playwright, does not execute the journey, does not require a
+dev server, and does not prove the semantic R2 close path.
+
+**Deferral record.** Record a deferral only through the bundled
+validate-before-write command:
+
+```
+node scripts/journey-contract.mjs defer --journey <path> \
+  --target <url> --out <dir> --reason <text>
+```
+
+It runs the same check before writing anything; an absent or invalid
+journey exits nonzero and writes no `DEFERRED.md`. A hand-written
+`DEFERRED.md` is not a valid record. On success it writes only
+`DEFERRED.md` with required fields: `date` (UTC ISO date), `target`,
+`journey`, `reason`. It does not fabricate `evidence.json`, screenshots,
+an aria snapshot, or a clean runtime verdict. The `evidence.json` schema
+and its `schema_version` (`"1.0"`) are unchanged.
 
 ## Harness CLI surface (local-override points)
 

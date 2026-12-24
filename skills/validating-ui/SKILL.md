@@ -22,11 +22,11 @@ overrides (`--target`, `--journey`, `--allowlist`, `--auth-fixture`).
 Validation Progress:
 - [ ] 1. Identify the changed flow (from the plan's ACs + the diff)
 - [ ] 2. No visible UI -> explicit "no visible UI" skip note; STOP
-- [ ] 3. Author/adapt the journey module (writing-e2e-tests doctrine)
-- [ ] 4. Run scripts/smoke.mjs (net: errors AND warnings AND pageerrors block unless allowlisted)
+- [ ] 3. Author/adapt the journey module + run scripts/journey-contract.mjs check (blocking; even when deferred)
+- [ ] 4. Run scripts/smoke.mjs (step 3 check passed; net: errors AND warnings AND pageerrors block unless allowlisted) — or, when the real browser is unavailable, record the deferral with scripts/journey-contract.mjs defer
 - [ ] 5. Invoke council-ux on the text evidence (correctness / appropriateness / accessibility)
 - [ ] 6. Fix findings in scope; bounded re-run (max 2 cycles)
-- [ ] 7. Return: net verdict + findings + residual follow-ups
+- [ ] 7. Return: net verdict (or DEFERRED) + findings + explicit real-browser residual when steps 4–6 are deferred
 ```
 
 ### Step 1 — Identify the changed flow
@@ -46,8 +46,15 @@ coverage gate. Do not invent a flow.
 
 ### Step 3 — Author/adapt the journey module
 
-Journey module contract: `references/evidence-schema.md`. Reuse the
-e2e spec's selectors where they exist; otherwise author per
+Journey module contract: `references/evidence-schema.md`. **Step 3 is a
+blocking prerequisite for both executed and deferred runs** — it always
+produces `.opencode/smoke/<plan-slug>.journey.mjs` before Step 4 or any
+deferral. If the app, the project e2e spec, the dev server, Playwright, or
+Chromium is unavailable, author the journey from the plan ACs (or adapt any
+available selectors) and record the selector assumptions; absence of those
+tools never skips this step.
+
+Reuse the e2e spec's selectors where they exist; otherwise author per
 `writing-e2e-tests` doctrine (role / accessible-name / testid; condition
 waits, never `waitForTimeout`; auth via fixture). **Journey-completeness
 rule (R2):** a journey that opens a dialog/form must exercise its close
@@ -56,7 +63,24 @@ explicitly justify why the close path is out of scope. Teardown crashes
 live on close paths; a journey that asserts console-clean mid-journey
 with the dialog open proves nothing (the incident's exact gap).
 
+Validate the journey module with the bundled deterministic checker before
+any harness run or deferral:
+
+```
+node scripts/journey-contract.mjs check --journey <project>/.opencode/smoke/<plan-slug>.journey.mjs
+```
+
+A nonzero exit blocks Step 4 and deferral: fix the journey first. The
+checker verifies only mechanical prerequisites (`.journey.mjs` suffix,
+syntax, named async `run` export, role/testid selector, no
+`waitForTimeout`); it does not execute the journey or prove the semantic
+R2 close path.
+
 ### Step 4 — Run the harness
+
+Run this step only after Step 3's `journey-contract.mjs check` exited 0 (or
+record the deferral with the bundled `defer` command below when the real
+browser is unavailable).
 
 ```
 node scripts/smoke.mjs --target <dev-server-url> \
@@ -147,19 +171,38 @@ handoff), not silently dropped.
 ### Step 7 — Return
 
 Return to `implementing-features`: the net verdict (clean / blocked with
-the offending messages), the council-ux findings (fixed + residual), the
+the offending messages / DEFERRED with the checked journey and the explicit
+real-browser residual), the council-ux findings (fixed + residual), the
 evidence paths (`.opencode/evidence/<plan-slug>/`), and any follow-ups.
 The implementer records residuals in the plan History + handoff, and the
-handoff cites the screenshot for the human manual validation.
+handoff cites the screenshot for the human manual validation (or the
+`DEFERRED.md` record when the real-browser run was deferred).
 
 ## When to defer or skip
 
 - **No visible UI** — explicit skip note (Step 2).
-- **No dev server / no chromium in the environment** — the run is
-  DEFERRED (recorded, not silently skipped); the implement loop still
-  proceeds on the suite's green + the explicit deferral note. The
-  skill's own self-check (`npm run test` in the eval fixture) and the
-  validator are the regression net for the harness itself.
+- **No dev server / no Chromium / no Playwright in the environment** — only
+  **Step 4's real-browser execution** and the runtime-evidence-dependent
+  **Steps 5–6** are DEFERRED; never journey authoring (Step 3), its
+  required `journey-contract.mjs check`, or the explicit **Step 7
+  residual** — those still happen. Step 3 always produces the journey module (author it from the
+  plan ACs and record selector assumptions when the app/spec is missing).
+  Then record the deferral only through the bundled validate-before-write
+  command:
+
+  ```
+  node scripts/journey-contract.mjs defer --journey <path> \
+    --target <dev-server-url> --out .opencode/evidence/<plan-slug>/ \
+    --reason "<why the real browser cannot run>"
+  ```
+
+  The command runs the same journey check before writing anything; an
+  absent or invalid journey exits nonzero and writes no `DEFERRED.md`. Do
+  not hand-write `DEFERRED.md`, and do not fabricate `evidence.json`,
+  screenshots, an aria snapshot, or a clean runtime verdict. The implement
+  loop proceeds on the suite's green + the checked journey + the explicit
+  deferral record. The skill's own self-check (`npm test` in the eval
+  fixture) and the validator are the regression net for the harness itself.
 - **Screenshot review** — always human-owned at the manual-validation
   handoff; the optional advisory vision pass (default off) is the only
   in-loop image judgment and it is never a gate.
