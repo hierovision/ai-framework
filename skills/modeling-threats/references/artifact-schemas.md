@@ -213,7 +213,7 @@ dashboards, policy tooling. It is **never a triage input**.
      "violation_symptoms": ["crash", "oob-read", "oob-write"]}
   ],
   "properties_disclaimed": [
-    {"id": "DB-BOMB", "components": ["core-inflate"], "tier": "security-critical"}
+    {"id": "DB-BOMB", "components": ["core-inflate"]}
   ],
   "known_non_findings": [
     {"id": "KNF-FUZZ-OOM", "components": ["core-inflate"],

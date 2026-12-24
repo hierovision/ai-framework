@@ -43,9 +43,11 @@ names (resolved against **this skill's own directory — not the project's**):
 - [references/artifact-contract.md](references/artifact-contract.md) — the
   canonical §1–§19 prose structure, provenance tags, artifact authority, and
   the four self-check gates. Read at Step 6 and again at Step 9.
-- [references/artifact-schemas.md](references/artifact-schemas.md) — the fixed
-  `threat-model.yaml` schema and the `threat-model.json` export shape. Read at
-  Step 8 (blocking, before writing either companion) and re-checked at Step 9.
+- [references/artifact-schemas.md](references/artifact-schemas.md) — the
+  human-readable contract for the fixed `threat-model.yaml` schema and the
+  `threat-model.json` export shape; consult it when changing the schema, while
+  the bundled `scripts/threat_model_companions.py` `init` → `emit` → `check`
+  path enforces conformance at Steps 8–9.
 - [references/triage.md](references/triage.md) — routing algorithm, the
   closed disposition set, precedence, the closure constraint, and the triage
   record shape. Read in the triage pass.
@@ -103,7 +105,12 @@ question about the project's public record), never a command.
 The pass is read-only and offline:
 
 - **Never execute** modeled code, builds, tests, install scripts, scanners, or
-  package managers. Read for contract, not for confirmation.
+  package managers. Read for contract, not for confirmation. The only
+  permitted execution exception is this trusted bundled companion tool:
+  `scripts/threat_model_companions.py` at Steps 8–9, which reads and writes
+  only the three fixed artifact names below `--root`, performs no network
+  access, and executes no modeled code; the prohibition on executing modeled
+  code, builds, tests, scanners, installs, and network access remains.
 - **No network, no installs.** Do not fetch advisories, look up action pins
   or dependency versions, or resolve dependencies mid-pass; if the user
   supplies a vendored history file, read it as data. A fact the model needs
@@ -245,29 +252,52 @@ model.
 
 ### Step 8 — Emit threat-model.yaml and threat-model.json
 
-**Blocking schema checkpoint — before writing either companion.** Open and
-read [references/artifact-schemas.md](references/artifact-schemas.md) in this
-pass; do not write `threat-model.yaml` or `threat-model.json` from memory or
-from the prose alone. The companions use the fixed schemas in that reference:
-the YAML carries `schema: threat-model/v1` and a `components:` list; the JSON
-carries `schema: threat-model-export/v1` and a `components` array. Reject
-`schema_version` or any other invented schema identifier — the fixed
-identifiers, required keys, and export limits are the contract.
+**Mandatory deterministic companion path.** The bundled trusted tool
+`scripts/threat_model_companions.py` (resolved against this skill's own
+directory) owns structure, fixed fields, hashes, serialization, and the JSON
+projection. Run it in order:
 
-Derive the structured index per
-[references/artifact-schemas.md](references/artifact-schemas.md): required
-keys, provenance `kind` on every claim, the closed disposition list and its
-precedence, and the hash/version of the prose it derives from. Derive the
-JSON export from the same facts, marked export-only.
+1. `python3 <skill-dir>/scripts/threat_model_companions.py init --root <modeled-root>`
+   writes the deterministic `threat-model.yaml` skeleton (all required keys,
+   closed disposition lists, fixed identifier, prose hash). It refuses to
+   overwrite an existing YAML companion and creates no JSON.
+2. Edit **only the YAML facts** in `threat-model.yaml` (components, entry
+   points, contract dimensions, claims, adversaries, dependencies, build
+   flags, misuses, non-findings, responsibilities, open questions,
+   provenance). **Only the YAML facts are agent-edited; never author `threat-model.json` directly**
+   — the JSON is an exact lossy projection derived by the tool. Do not
+   introduce a fact in the YAML that the prose does not carry.
+3. `python3 <skill-dir>/scripts/threat_model_companions.py emit --root <modeled-root>`
+   validates the YAML facts, computes the prose SHA-256 from the current
+   `threat-model.md` bytes, writes the normalized YAML, and generates the JSON
+   export. Invalid facts write neither companion.
+4. `python3 <skill-dir>/scripts/threat_model_companions.py check --root <modeled-root>`
+   must exit 0 with `ok: true`; on failure fix the YAML facts and rerun
+   `emit` → `check`.
 
-Both are **derived**: regenerate them whenever the prose changes, and record
-the prose version the YAML derives from. Do not introduce a fact in the YAML
-that the prose does not carry; if they disagree, fix the derived file. Triage
-never routes from the JSON — it drops precedence, policy, and tiers by design.
+The fixed schema sentinels — enforced by the tool and documented in
+[references/artifact-schemas.md](references/artifact-schemas.md) as the human
+contract to read when changing the schema — are: the YAML carries
+`schema: threat-model/v1` and a `components:` list; the JSON carries
+`schema: threat-model-export/v1` and a `components` array; both carry the
+required keys and the matching prose `sha256`. Reject `schema_version` or any
+other invented schema identifier. The JSON stays lossy and is never a triage
+input: it carries no policy, precedence, open questions, or disclaimer tiers.
+The reference remains the human contract; companion correctness comes from the
+tool, so it no longer depends on the agent reading the schema reference
+in-pass.
 
-Write the three files **to disk at the modeled root**, side by side: a model
-delivered only in chat is not a deliverable, and the companions must sit
-beside the prose they derive from.
+Both companions are **derived**: regenerate them through the tool whenever
+the prose changes, and record the prose version/hash the tool binds. Write
+`threat-model.md`, `threat-model.yaml`, and `threat-model.json` **to disk at
+the modeled root**, side by side; a model delivered only in chat is not a
+deliverable.
+
+The only permitted execution exception is this trusted bundled companion
+tool: it reads and writes only the three fixed artifact names below `--root`,
+performs no network access, and executes no modeled code. Everything else in
+the read-only posture still forbids executing modeled code, builds, tests,
+scanners, installs, and network access.
 
 ### Step 9 — Run the self-check gates; STOP
 
@@ -276,13 +306,20 @@ Run the four gates in
 provenance and authority, coverage, triage readiness, style and scope. Fix
 every failure and re-run; a publication with a failed gate is not a model.
 
-Then run the post-write machine-readable recheck: re-read both written
-companions and confirm each against
+Then run the mandatory post-write CLI recheck:
+`python3 <skill-dir>/scripts/threat_model_companions.py check --root <modeled-root>`,
+requiring exit 0 with `ok: true`. This independently re-reads all three
+artifacts, revalidates the YAML facts and closed enums, recomputes the prose
+`sha256` binding, and rebuilds the expected JSON projection, catching any
+mismatch without trusting the agent's memory. The fixed sentinels remain the
+human contract in
 [references/artifact-schemas.md](references/artifact-schemas.md) — the YAML
 has `schema: threat-model/v1` and `components:`, the JSON has
 `schema: threat-model-export/v1` and `components`, neither uses
 `schema_version`, and both carry the required keys and the matching prose
-`sha256`. A mismatch returns to Step 8. Then **STOP**:
+`sha256`. Only the YAML facts are agent-edited; never author
+`threat-model.json` directly. A mismatch returns to Step 8 (fix the YAML facts
+and rerun `emit` → `check`). Then **STOP**:
 
 - Zero source edits, zero execution, no fixes — findings and code changes are
   the siblings' work.
@@ -366,8 +403,9 @@ A model pass is done, all at once, when:
    constraint; §1 has the quick-start; §15 is filled or N/A with a reason.
 5. **Backtested** with the fail-safe figure reported (zero historically-fixed
    items closed), or the absence of history stated in the exact honest form.
-6. **Three artifacts emitted**, YAML derived from the current prose, JSON
-   marked export-only.
+6. **Three artifacts emitted** through the bundled
+   `scripts/threat_model_companions.py` (`init` → `emit` → `check` exit 0,
+   `ok: true`), YAML derived from the current prose, JSON marked export-only.
 7. **Self-check gates pass**, and the read-only posture held — no execution,
    no network, no source edits, no secret values anywhere in the artifacts.
 8. **STOP** — hand back; the findings' fixes and the model's open questions
