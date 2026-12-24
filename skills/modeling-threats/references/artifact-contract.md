@@ -11,7 +11,10 @@ The deliverable is three files written beside each other at the modeled root
 
 **Regenerate the derived artifacts whenever the prose changes**, and record in
 the YAML the prose version (path plus hash) it derives from. Never introduce a
-fact in YAML that the prose does not carry. The JSON's limits are part of its
+fact in YAML that the prose does not carry. The companions are generated and
+validated only through the skill's bundled trusted tool
+`scripts/threat_model_companions.py` (`init` → `emit` → `check`); only the
+YAML facts are agent-edited, and `threat-model.json` is never hand-authored. The JSON's limits are part of its
 contract: it does not carry the triage policy, the disposition precedence, or
 disclaimer tiers, so a consumer holding only the JSON cannot route a report
 against the model.
@@ -384,16 +387,27 @@ step — do not publish around it.
 
 **Companion schema conformance (machine-readable)**
 
-Re-read both written companions and compare them line by line with the fixed
-schema in [artifact-schemas.md](artifact-schemas.md). A failed check returns
-to Step 8 — regenerate the companion from the schema, never publish around
-it.
+The skill's bundled trusted tool `scripts/threat_model_companions.py` owns
+structure, fixed identifiers, hashes, serialization, and the JSON projection.
+Run its mandatory `init` → `emit` → `check` path (only the YAML facts are
+agent-edited; never author `threat-model.json` directly). The objective
+recheck is:
 
-- [ ] `threat-model.yaml` declares the fixed identifier
-      `schema: threat-model/v1` and a `components:` list; it rejects
-      `schema_version` or any invented schema identifier.
-- [ ] `threat-model.json` declares `schema: threat-model-export/v1` and a
-      `components` array; it rejects `schema_version`.
+```bash
+python3 <skill-dir>/scripts/threat_model_companions.py check --root <modeled-root>
+```
+
+It must exit 0 and print `ok: true`; a failed check returns to Step 8 — fix
+the YAML facts and regenerate the companions through the tool, never publish
+around it. The reference [artifact-schemas.md](artifact-schemas.md) remains
+the human-readable contract for the fixed schema, required keys, and export
+limits:
+
+- [ ] The YAML declares the fixed identifier `schema: threat-model/v1` and a
+      `components:` list; it rejects `schema_version` or any invented schema
+      identifier.
+- [ ] The JSON declares `schema: threat-model-export/v1` and a `components`
+      array; it rejects `schema_version`.
 - [ ] Every required key from the reference is present in the YAML
       (`schema`, `project`, `version`, `date`, `prose`, `model_status`,
       `triage_policy`, `confidence`, `components`, `entry_points`,
@@ -401,11 +415,13 @@ it.
       `adversaries`, `dependencies`, `build_flags`, `known_misuses`,
       `known_non_findings`, `downstream_responsibilities`, `dispositions`,
       `disposition_precedence`, `open_questions`); lists are empty only where
-      the prose section is N/A with a reason, and the two disposition lists
-      match the closed enums verbatim.
+      the prose section is N/A with a reason, and both disposition lists match
+      the closed enums verbatim (the tool enforces required keys and closed
+      enums).
 - [ ] The JSON export carries the export rules and limits: no
       `triage_policy`, no disposition precedence, no disclaimer tiers, and no
       open questions — it is never a triage input.
 - [ ] The prose binding matches: the YAML and JSON `prose.path` names the
       prose and `prose.sha256` is the hash of the current prose bytes; if the
-      prose changed, regenerate both companions (back to Step 8).
+      prose changed, regenerate both companions through `emit` (back to
+      Step 8).
