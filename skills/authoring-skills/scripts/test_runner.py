@@ -2048,6 +2048,176 @@ def test_fallback_real_shape_lane_marks():
 
 
 # ---------------------------------------------------------------------------
+# RM-085 follow-up (2026-12-24): OpenCode v2 `provider.no-route` shape.
+#
+# Captured from `.scratch/fallback-lane-content/deterministic-fallback/logs/
+# eval-streams/modeling-threats__1-20261224T152548Z-turn0-initial.jsonl`:
+# the event carries no legacy `error.name`/`data.ref` — only the structured
+# `error.type`/`error.message` fields. The signature must name them, and the
+# exact `provider.no-route` type is the existing model-resolution class.
+# ---------------------------------------------------------------------------
+
+NO_ROUTE_V2_TYPE = "provider.no-route"
+NO_ROUTE_V2_MESSAGE = (
+    "Model unavailable: opencode-go/deepseek-v4.1-flash-typo")
+NO_ROUTE_V2_STREAM = (
+    '{"type":"error","timestamp":1798125924106,'
+    '"sessionID":"ses_d5757d05cffeJQZSeFrjxWMJSP",'
+    '"error":{"type":"provider.no-route",'
+    '"message":"Model unavailable: opencode-go/deepseek-v4.1-flash-typo"}}\n'
+)
+
+
+def test_no_route_v2_signature_and_classification():
+    """AC1: the structured v2 event parses as one dead error event; the
+    signature names `provider.no-route` and its model-unavailable message
+    (not the opaque `error`), and both classifiers see model-resolution. The
+    legacy UnknownError name/ref/resolved-cause form is unchanged."""
+    ctx = runner.build_context(runner.EvalResult(raw=NO_ROUTE_V2_STREAM))
+    assert runner._dead_session(ctx) is True
+    assert len(ctx["events"]) == 1 and ctx["events"][0]["type"] == "error"
+    sig = runner._error_signature(ctx)
+    assert NO_ROUTE_V2_TYPE in sig, sig
+    assert NO_ROUTE_V2_MESSAGE in sig, sig
+    assert sig != "error", sig
+    assert runner.is_model_resolution_error(sig) is True, sig
+    assert runner.is_provider_classed_error(sig) is True, sig
+    # Legacy error.name form retains name / ref / resolved cause.
+    legacy = runner.build_context(runner.EvalResult(
+        raw=FATAL_STREAM, stderr=PROVIDER_CAUSE_STDERR))
+    legacy_sig = runner._error_signature(legacy)
+    assert legacy_sig.startswith("UnknownError ref=err_x"), legacy_sig
+    assert "ProviderModelNotFoundError" in legacy_sig, legacy_sig
+    print("PASS  v2 no-route signature names type+message and is model-resolution")
+
+
+def test_no_route_v2_death_window_and_trigger():
+    """AC2: three v2 no-route dead turns advance the existing death
+    accounting through `_note_provider_death` — each marked, the eval key
+    recorded, consecutive_deaths 3, the existing ProviderModelNotFoundError
+    window class, and the per-eval trigger true at the three-death threshold.
+    Two deaths remain below both thresholds."""
+    turns = [("turn0", runner.EvalResult(raw=NO_ROUTE_V2_STREAM)),
+             ("turn1", runner.EvalResult(raw=NO_ROUTE_V2_STREAM)),
+             ("turn2", runner.EvalResult(raw=NO_ROUTE_V2_STREAM))]
+    state = {"active": False, "eval_deaths": 3, "degraded_evals": set(),
+             "window_classes": set()}
+    assert runner._per_eval_provider_trigger(turns, state) is True
+    for _label, res in turns:
+        sig = runner._error_signature(runner.build_context(res))
+        assert runner._note_provider_death(state, "alpha#1", sig) is True
+    assert state["degraded_evals"] == {"alpha#1"}, state
+    assert state["consecutive_deaths"] == 3, state
+    assert state["window_classes"] == {"ProviderModelNotFoundError"}, state
+    # Two deaths stay below both the T1 counter threshold and the trigger.
+    two = turns[:2]
+    state2 = {"active": False, "eval_deaths": 3, "degraded_evals": set(),
+              "window_classes": set()}
+    assert runner._per_eval_provider_trigger(two, state2) is False
+    for _label, res in two:
+        sig = runner._error_signature(runner.build_context(res))
+        assert runner._note_provider_death(state2, "alpha#1", sig) is True
+    assert state2["consecutive_deaths"] == 2, state2
+    assert runner._per_eval_provider_trigger(two, state2) is False
+    print("PASS  v2 no-route deaths advance the existing window and trigger")
+
+
+def test_no_route_drill_switches_and_reattempts():
+    """AC3: the hermetic v2 no-route drill emits the captured error stream
+    for the initial attempt plus two fresh retries, switches once on the
+    ProviderModelNotFoundError class, and re-attempts to a final PASS on the
+    fallback lane with no ceiling record."""
+    root = _make_drill_root(1)
+    logs = tempfile.mkdtemp(prefix="beval-noroute-logs-")
+    env = _fallback_env(BEVAL_FALLBACK_ENABLED="1",
+                        DEEPSEEK_API_KEY="sk-test")
+    try:
+        r = _run_drill(root, logs, ":NO-ROUTE-DRILL:", env)
+        assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+        recs = _read_logs(logs)
+        ev, sw, ceil = _lane_records(logs)
+        assert len(sw) == 1 and not ceil, (ev, sw, ceil)
+        idx = recs.index(sw[0])
+        primary = [rec for rec in recs[:idx]
+                   if rec.get("model") == DRILL_PRIMARY_MODEL]
+        assert len(primary) == 3, primary
+        marked = [rec for rec in primary
+                  if (rec.get("detail") or "").startswith(
+                      "lane-degradation-evidence: ")]
+        assert len(marked) == 3, primary
+        assert all(NO_ROUTE_V2_TYPE in (rec.get("detail") or "")
+                   for rec in marked), marked
+        det = sw[0]["detail"]
+        assert det.startswith("lane-switch: "), det
+        assert (f"{DRILL_PRIMARY_MODEL} -> {FALLBACK_DRILL_MODEL}; per-run"
+                in det), det
+        assert "ProviderModelNotFoundError" in det, det
+        verdicts = [rec for rec in recs[idx:]
+                    if rec.get("eval_pass") is not None]
+        assert verdicts, "the bounded re-attempt must produce a final verdict"
+        assert verdicts[-1].get("eval_pass") is True, verdicts
+        assert verdicts[-1]["model"] == FALLBACK_DRILL_MODEL, verdicts
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(logs, ignore_errors=True)
+    print("PASS  :NO-ROUTE-DRILL: switches on v2 no-route and re-attempts")
+
+
+def test_no_route_negative_classes_stay_intact():
+    """AC4: a different `error.type` with the same `Model unavailable`
+    message is not promoted to model-resolution, and agent text merely
+    quoting `provider.no-route` remains a content failure with no
+    degradation mark or lane switch."""
+    # Different structured type, same model-unavailable message text.
+    for other_type in ("provider.other", "provider.no-route-extra"):
+        stream = (
+            '{"type":"error","timestamp":1,"sessionID":"ses_other",'
+            f'"error":{{"type":"{other_type}",'
+            f'"message":"{NO_ROUTE_V2_MESSAGE}"}}}}\n'
+        )
+        ctx = runner.build_context(runner.EvalResult(raw=stream))
+        assert runner._dead_session(ctx) is True
+        sig = runner._error_signature(ctx)
+        assert other_type in sig, sig
+        assert runner.is_model_resolution_error(sig) is False, sig
+        assert runner.is_provider_classed_error(sig) is False, sig
+    # Agent text quoting the v2 type is a content failure, never lane evidence.
+    e = {"skill": "alpha", "eval_id": 1, "prompt": "p",
+         "expect": {"text": ["drill ok"]}, "model_tier": "go"}
+    quoted = (
+        '{"type":"text","part":{"type":"text",'
+        '"text":"the error name is provider.no-route but the answer misses"}}\n'
+    )
+    d = tempfile.mkdtemp(prefix="beval-noroute-quoted-")
+    lane = {"active": False, "eval_deaths": 3, "degraded_evals": set(),
+            "window_classes": set(), "consecutive_deaths": 0}
+    saved = {k: os.environ.get(k) for k in (
+        "BEVAL_MAX_FRESH_RETRIES", "BEVAL_MAX_CONTINUATIONS")}
+    os.environ["BEVAL_MAX_FRESH_RETRIES"] = "0"
+    os.environ["BEVAL_MAX_CONTINUATIONS"] = "0"
+    try:
+        passed, missing, _path = runner.run_eval(
+            e, lambda _e, turn=None: runner.EvalResult(raw=quoted),
+            logs_dir=d, model=DRILL_PRIMARY_MODEL, lane_state=lane,
+            sleep=lambda _s: None)
+        assert not passed and missing
+        recs = _read_logs(d)
+        assert recs and recs[-1]["outcome"] == "failure", recs
+        assert not [rec for rec in recs
+                    if (rec.get("detail") or "").startswith(
+                        "lane-degradation-evidence: ")], recs
+        assert lane["active"] is False and lane["consecutive_deaths"] == 0, lane
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        shutil.rmtree(d, ignore_errors=True)
+    print("PASS  other types and quoted prose stay content/negative classes")
+
+
+# ---------------------------------------------------------------------------
 # Weekly-shape recovery (plan weekly-eval-recovery, 2026-12-18).
 #
 # The real 2026-12-14 weekly shards have four or six selected evals and a
@@ -3133,6 +3303,10 @@ def main():
         test_fallback_ceiling_stops_with_exit_four,
         test_fallback_per_eval_single_canary,
         test_fallback_real_shape_lane_marks,
+        test_no_route_v2_signature_and_classification,
+        test_no_route_v2_death_window_and_trigger,
+        test_no_route_drill_switches_and_reattempts,
+        test_no_route_negative_classes_stay_intact,
         test_stall_one_drill_switches_lane_in_weekly_shapes,
         test_multi_eval_negative_classes_do_not_switch,
         test_timeout_partial_stdout_is_preserved,

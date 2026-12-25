@@ -82,7 +82,15 @@ FRESH_RETRY_BACKOFF_SECONDS = (5, 15)
 # The resolved cause the opencode server logs for that class. The event stream
 # carries only the wrapper (`UnknownError: Unexpected server error`); the real
 # error is `ProviderModelNotFoundError: Model not found: <id>`.
-MODEL_RESOLUTION_RE = re.compile(r"Model not found|ProviderModelNotFound", re.I)
+# RM-085 follow-up (2026-12-24): OpenCode v2 emits an exact structured
+# `provider.no-route` error type for a model that cannot be routed; it is the
+# same model-resolution class. Match only the exact token — another
+# `provider.*` type or the `Model unavailable` message text alone is not it.
+MODEL_RESOLUTION_RE = re.compile(
+    r"Model not found|ProviderModelNotFound"
+    r"|(?<![A-Za-z0-9_.-])provider\.no-route(?![A-Za-z0-9_.-])",
+    re.I,
+)
 TRANSIENT_RE = re.compile(
     r"timeout|timed out|rate.?limit|too many requests|\b429\b|\b50[23]\b|"
     r"unavailable|connection (refused|reset|error)|econnreset|fetch failed",
@@ -442,10 +450,23 @@ def _error_signature(ctx):
     for ev in (ctx.get("events") or []):
         if ev.get("type") == "error":
             err = ev.get("error") or {}
-            name = err.get("name") or "error"
+            name = err.get("name")
             data = err.get("data") if isinstance(err.get("data"), dict) else {}
             ref = (data or {}).get("ref")
-            base = name + (f" ref={ref}" if ref else "")
+            if name:
+                base = name + (f" ref={ref}" if ref else "")
+            elif err.get("type"):
+                # OpenCode v2 structured error shape (RM-085 follow-up): it
+                # carries `error.type`/`error.message` with no legacy
+                # `error.name`/`data.ref`. Name both tokens so the bounded
+                # run-log detail says `provider.no-route: ...` instead of the
+                # opaque `error`.
+                base = str(err.get("type"))
+                message = err.get("message")
+                if message:
+                    base += f": {message}"
+            else:
+                base = "error" + (f" ref={ref}" if ref else "")
             cause = _resolved_cause(ctx.get("stderr") or "")
             return base + (f" ({cause})" if cause else "")
     raw = ctx.get("raw") or ""
@@ -1971,7 +1992,17 @@ def _stub_typed_result(e):
 # (run 36455843309) for the first BEVAL_FALLBACK_EVAL_DEATHS turns, then the
 # healthy direct-key lane; `:EXTERNAL-REJECT:` replays the second root
 # (external-directory auto-reject, 2026-09-28) as the named NEGATIVE candidate.
+# RM-085 follow-up (2026-12-24): the captured OpenCode v2 `provider.no-route`
+# shape — structured `error.type`/`error.message`, no legacy
+# `error.name`/`data.ref` — replayed by `:NO-ROUTE-DRILL:` for the primary
+# lane, then the healthy direct-key synthesis once the switch has fired.
 _FALLBACK_DRILL_DEATHS = 3
+_DRILL_NO_ROUTE_STREAM = (
+    '{"type":"error","timestamp":1798125924106,'
+    '"sessionID":"ses_d5757d05cffeJQZSeFrjxWMJSP",'
+    '"error":{"type":"provider.no-route",'
+    '"message":"Model unavailable: opencode-go/deepseek-v4.1-flash-typo"}}\n'
+)
 _DRILL_DEAD_STREAM = (
     '{"type":"error","timestamp":1,"sessionID":"ses_drill",'
     '"error":{"name":"UnknownError","data":{"message":"boom","ref":"err_drill"}}}\n'
@@ -2055,6 +2086,19 @@ def stub_result(e, mode, calls, lane_state=None):
         if lane_state is not None and lane_state.get("active"):
             return _drill_fallback_pass(e)
         return _drill_stall_result("none")
+    if mode.startswith(":NO-ROUTE-DRILL:"):
+        # RM-085 follow-up: the captured OpenCode v2 no-route death shape
+        # (structured `error.type`/`error.message`) for the initial attempt
+        # and two fresh retries; once the switch has fired the healthy
+        # direct-key synthesis proves the bounded re-attempt moved lanes.
+        if lane_state is not None and lane_state.get("active"):
+            return _drill_fallback_pass(e)
+        key = eval_key(e)
+        n = calls.get(key, 0)
+        calls[key] = n + 1
+        if n < _FALLBACK_DRILL_DEATHS:
+            return EvalResult(raw=_DRILL_NO_ROUTE_STREAM)
+        return _drill_fallback_pass(e)
     if mode.startswith(":FALLBACK-DRILL:"):
         # D6: once the switch has fired, further calls return the passing
         # direct-key synthesis, so a post-switch eval (the failed smoke's
