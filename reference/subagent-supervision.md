@@ -67,7 +67,9 @@ the dispatch decision (`reference/agent-teams.md` section "Vehicle gate").
 ## 2. Heartbeat file (the subagent's job)
 
 Append to `.scratch/<program>/progress/<task>.log`, one line per event,
-timestamped UTC:
+timestamped UTC in the exact `YYYY-MM-DDTHH:MM:SSZ` form (obtain it with
+`date -u +%Y-%m-%dT%H:%M:%SZ`; never local time or another format — the
+watchdog's `HB_RE` parses only that shape and unknown lines read as `RAW`):
 
 ```
 # progress: <task>  branch=<branch>  budget=<min>min/<max>calls
@@ -99,6 +101,27 @@ or `WAKE_DEFERRED <outcome>`. The injected prompt block names the absolute
 heartbeat path and cites this section; the dispatcher never re-defines the
 protocol. Line format and the parser regex live in `scripts/watch_agent.py`
 (unknown tags parse as `RAW` entries and do not harm the reader).
+
+**UTC-Z grammar and restricted permissions (2026-12-30).** Every injected
+fresh block states the exact UTC `YYYY-MM-DDTHH:MM:SSZ` grammar, gives the
+command `date -u +%Y-%m-%dT%H:%M:%SZ`, and includes a complete example line
+(`2026-01-01T00:00:00Z STEP 1/1 brief read`) that parses as `STEP` rather
+than `RAW` through `watch_agent.HB_RE` / `read_heartbeat`. It first tells
+the child to check whether its permissions explicitly allow the timestamp
+command and the append, and if they do not (a permission ask or denial, for
+example a restricted persona) to **do not attempt** that command, skip the
+heartbeat body lines, and continue the assigned task. The dispatcher envelope
+(`START`/`DONE`/`BLOCKED`) and read-only session observation remain
+available as evidence when a child cannot write body lines; no persona
+permission or model binding is broadened.
+
+**Result contract with or without `--contract`.** A non-empty final result is
+required on every run-vehicle dispatch, with or without `--contract`: an
+empty final result with a session id exits non-zero (`outcome=failure`,
+`detail=empty result`, one `BLOCKED empty result` line) even when no contract
+was named. Adding `--contract` (or `--markers`) layers marker validation on
+top of that rule. Permission denials, process errors, provider errors, and
+the opt-in timeout behavior keep their own classifications.
 
 **Attempt scope (2026-12-15).** A `--session` resume appends a fresh `START`
 to the same heartbeat file; the completion-observer classifies only entries
@@ -596,3 +619,71 @@ heartbeat ownership, scope prohibitions, watchdog lanes, guard patterns and
 the terminal wake. For interactive children the event surface is the primary
 view and the watchdog is the cross-check; for headless children §4–§6 remain
 the whole contract.
+
+## 8. Restart reconciliation and the durability ceiling (RM-062)
+
+**Startup convention (explicit, no session-start hook).** An orchestrator
+starting or resuming a session that may own detached dispatches runs the
+read-only sweep before launching a new wave, or on demand:
+
+```
+python3 scripts/reconcile_dispatches.py --delegation-dir .scratch/delegation --logs-dir logs
+```
+
+Add `--json` for the schema-v1 report and repeatable `--heartbeat PATH` for
+nonstandard heartbeat locations; `--db PATH` selects the session store. The
+sweep reads heartbeats, recovery records (`<heartbeat>.recovery.json`),
+dispatch logs, run logs, worktrees, `/proc`, and the session DB (always via
+the shared adapter's `file:...?mode=ro` URI). It never writes the session DB,
+delivers a wake, kills a process, lands a worktree, or resumes a session.
+Exit 0 means a report was produced (including findings or per-input
+degradation), 2 is usage error, 4 means no report could be produced.
+
+**Identity and claims.** A new detached run writes the schema-v1 recovery
+record before launch and updates it atomically with process start ticks and
+child session. Legacy runs are corroborated without guessing: a run-log
+record is usable only when exactly one `kind=agent` record matches both the
+agent and the terminal heartbeat's exact UTC second; ambiguous or conflicting
+evidence is `skipped`, never `dead`. Only the current attempt (from the
+latest `START` onward) classifies. A current-attempt accepted `WAKE` skips
+the candidate as claimed; an older `WAKE` before the latest `START` does not.
+`WAKE_DEFERRED` is unclaimed and retains its reason. With no wake line, a
+live observer (or an unknown observer with a terminal younger than the
+330-second interval + deadline grace) skips the candidate as `wake-pending`;
+no wake grace applies when no wake was configured.
+
+**Process liveness — conservative, fail to unknown.** A recorded process is
+live only when its PID exists, is not a zombie, and matches its recorded
+`/proc/<pid>/stat` start tick. An absent PID, zombie, or different start tick
+proves the process is gone; an existing PID with an unreadable start tick, or
+an unreadable process table, is unknown. A standalone dispatch is gone only
+when its recorded processes are gone. For shared-service runs, client-PID
+loss alone never proves the server-side child is gone: without a terminal
+heartbeat the read-only session row must carry a terminal `idle_outcome`,
+otherwise the candidate is skipped as `liveness-unknown`. Legacy scans match
+the absolute heartbeat path or `--session <child-id>` exactly; observer
+processes are tracked separately and never prove child liveness.
+
+**Class predicates (applied only after detached, unclaimed, confirmed gone).**
+- `completed-but-unlanded` requires successful terminal evidence (`DONE`,
+  `idle_outcome=succeeded`, or the shared terminal-result predicate), a
+  non-empty result file or non-empty session result text, and no proof of
+  landing (pending result collection or unlanded/dirty worktree changes). A
+  clean worktree whose branch tip is already an ancestor of `main` is landed
+  and is not `completed-but-unlanded`; missing worktree/branch evidence never
+  proves landing. Action: `land`.
+- `interrupted` is any other candidate with a child session id (including a
+  pre-fix `DONE` with an empty result). Action: `resume` through `--session`.
+- `dead` is any other candidate without a child session id. Action: `inspect`
+  and re-dispatch manually if appropriate.
+
+**Guarantees and non-guarantees (the ceiling).** The sweep guarantees a
+read-only, repeatable report with deterministic classes and actionable
+evidence; it does not perform automatic resume, automatic landing, worktree
+cleanup, wake redelivery, process interruption, or retries. It is a stateless
+sweep: an unclaimed no-worktree result may be reported again until an existing
+observer delivers an accepted `WAKE`, and accepted wake is not proof of
+landing. It does not guarantee exactly-once side effects, does not re-drive
+wakes, does not resume multi-phase sequences, and cannot recover anything if
+`.scratch` is lost. Multi-phase checkpoints, phase-state-machine resume,
+replay, and exactly-once side effects are excluded and tracked by RM-064.

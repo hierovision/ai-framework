@@ -76,6 +76,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 
 SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
 REPO_ROOT = os.path.dirname(SCRIPT_DIR)
@@ -108,6 +109,11 @@ validate_delegated_result = _load_module(
 # and the `session.model` blob reader — imported, never redefined.
 watch_agent = _load_module(
     os.path.join(SCRIPT_DIR, "watch_agent.py"), "watch_agent")
+# B1 (RM-062): the recovery-record contract + atomic writer live in the
+# reconciliation module; the sweep never imports this dispatcher.
+reconcile_dispatches = _load_module(
+    os.path.join(SCRIPT_DIR, "reconcile_dispatches.py"),
+    "reconcile_dispatches")
 
 HEARTBEAT_PROTOCOL_REF = "reference/subagent-supervision.md"
 PROFILES_PATH = os.path.join(SCRIPT_DIR, "dispatch-profiles.json")
@@ -257,8 +263,11 @@ def _write_session_file(path, session_id):
 def heartbeat_prompt_block(path):
     """The canonical injected block: names the file, cites the protocol (AC5).
 
-    The dispatcher never restates the STEP/CALL/POLL protocol; it points at
-    reference/subagent-supervision.md §2 and the two mechanical rules.
+    A1/A2 (RM-044): pins the UTC `YYYY-MM-DDTHH:MM:SSZ` grammar the watchdog
+    parses, gives the exact `date -u` command and a complete example line, and
+    tells a permission-restricted child to skip the heartbeat command rather
+    than trigger a permission denial. The dispatcher envelope and read-only
+    session observation remain available as evidence.
     """
     return (
         "\n---\n"
@@ -269,6 +278,19 @@ def heartbeat_prompt_block(path):
         "around any command expected to run >30 s, `POLL` when polling "
         "detached work. No single blocking call over 180 s: detach long work "
         "with a log file and poll it. Never end silent.\n"
+        "Before appending any body line, check whether your permissions "
+        "explicitly allow the timestamp command and the append. If they do "
+        "not (a permission ask or denial, for example in a restricted "
+        "persona), do NOT attempt that command — skip the heartbeat body "
+        "lines and continue the assigned task. The dispatcher envelope "
+        "(`START`/`DONE`/`BLOCKED`) and read-only session observation remain "
+        "available as evidence when a child cannot write body lines.\n"
+        "Only when that exact shell command is explicitly allowed: every "
+        "line MUST begin with a UTC timestamp in the exact "
+        "`YYYY-MM-DDTHH:MM:SSZ` form, obtained with "
+        "`date -u +%Y-%m-%dT%H:%M:%SZ` (never local time, never another "
+        "format). Example line:\n"
+        "2026-01-01T00:00:00Z STEP 1/1 brief read\n"
     )
 
 
@@ -514,7 +536,7 @@ def _maybe_print_session(line, printed, on_session=None):
 
 
 def run_opencode(argv, timeout, tee_out=None, tee_err=None, env=None,
-                 on_session=None, cwd=None):
+                 on_session=None, cwd=None, on_process=None):
     """Run in its own process group; kill the group at a positive timeout.
 
     `timeout=None` waits for natural exit. Returns
@@ -532,6 +554,13 @@ def run_opencode(argv, timeout, tee_out=None, tee_err=None, env=None,
             start_new_session=True, env=env, cwd=cwd)
     except OSError as exc:
         return 127, "", f"cannot launch opencode: {exc}", False
+
+    if on_process is not None:
+        try:
+            on_process(proc.pid)
+        except Exception as exc:  # noqa: BLE001 - never break the stream tee
+            print(f"warning: on_process callback failed: {exc}",
+                  file=sys.stderr)
 
     out_lines, err_lines = [], []
     printed = {"sid": None}
@@ -899,9 +928,70 @@ def main(argv=None):
     if worktree_path:
         print(f"worktree={worktree_path} branch={branch}", flush=True)
 
+    # B1 (RM-062): every detached child writes durable identity before opencode
+    # launches, then updates it atomically as the process and session become
+    # known. The same run_id travels into the existing run-log record.
+    recovery_path = None
+    recovery_record = None
+    run_id = None
+    if a.detach_child and hb_path:
+        recovery_path = hb_path + ".recovery.json"
+        run_id = str(uuid.uuid4())
+        recovery_record = {
+            "schema_version": 1,
+            "run_id": run_id,
+            "created_at": now_iso(),
+            "agent": a.agent,
+            "cwd": os.path.abspath(dispatch_dir or os.getcwd()),
+            "heartbeat": os.path.abspath(hb_path),
+            "prompt_file": os.path.abspath(a.prompt_file),
+            "result": os.path.abspath(out_path),
+            "logs_dir": os.path.abspath(
+                a.logs_dir or log_run.DEFAULT_LOGS_DIR),
+            "dispatch_log": os.path.abspath(hb_path + ".dispatch.log"),
+            "session_file": os.path.abspath(hb_path + ".session"),
+            "worktree": (os.path.abspath(worktree_path)
+                         if worktree_path else None),
+            "branch": branch,
+            "wake_to": a.wake_to,
+            "wake_agent": a.wake_agent,
+            "server_mode": "shared" if server_url else "standalone",
+            "child_session": None,
+            "dispatcher": reconcile_dispatches.process_identity(os.getpid()),
+            "opencode": None,
+        }
+        try:
+            reconcile_dispatches.write_recovery_record(
+                recovery_path, recovery_record)
+        except OSError as exc:
+            for handle in (tee_out, tee_err):
+                if handle is not None:
+                    handle.close()
+            print(f"error: cannot write recovery record: {exc}",
+                  file=sys.stderr)
+            return 2
+
+    def _persist_recovery():
+        if recovery_path and recovery_record is not None:
+            try:
+                reconcile_dispatches.write_recovery_record(
+                    recovery_path, recovery_record)
+            except OSError as exc:
+                print(f"warning: cannot update recovery record: {exc}",
+                      file=sys.stderr)
+
+    def on_process(pid):
+        if recovery_path and recovery_record is not None:
+            recovery_record["opencode"] = (
+                reconcile_dispatches.process_identity(pid))
+            _persist_recovery()
+
     def on_session(sid):
         if a.detach_child and a.heartbeat:
             _write_session_file(a.heartbeat + ".session", sid)
+            if recovery_path and recovery_record is not None:
+                recovery_record["child_session"] = sid
+                _persist_recovery()
         # spawn the completion-observer once the child session id is known (D2)
         if a.wake_to:
             spawn_observer(a, sid, dispatch_dir, out_path,
@@ -912,8 +1002,8 @@ def main(argv=None):
     started = time.monotonic()
     rc_proc, raw, stderr_text, timed_out = run_opencode(
         opencode_argv, timeout, tee_out=tee_out, tee_err=tee_err,
-        env=child_env, on_session=on_session,
-        cwd=dispatch_dir or os.getcwd())
+        env=child_env, on_session=on_session, cwd=dispatch_dir or os.getcwd(),
+        on_process=on_process)
     duration_ms = int((time.monotonic() - started) * 1000)
     for handle in (tee_out, tee_err):
         if handle is not None:
@@ -984,6 +1074,11 @@ def main(argv=None):
             if denied:
                 outcome, exit_code = "failure", 1
                 detail = denied
+            elif not text.strip():
+                # A3 (RM-044): an empty final result is never success, even
+                # without an explicit --contract.
+                outcome, exit_code = "failure", 1
+                detail = "empty result"
             else:
                 outcome, exit_code = "success", 0
                 detail = None
@@ -1014,6 +1109,8 @@ def main(argv=None):
         "outcome": outcome,
         "detail": detail[:log_run.DETAIL_MAX] if detail else None,
     }
+    if run_id:
+        record["run_id"] = run_id
     try:
         log_path = log_run.log_record(record, logs_dir=a.logs_dir)
         print(f"run_log={log_path}", flush=True)

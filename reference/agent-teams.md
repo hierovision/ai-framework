@@ -125,9 +125,10 @@ JSON (`.scratch/delegation/<agent>-<UTC>.json`) is the audit trail.
   when in-session is not viable**: `python3 scripts/dispatch_agent.py
   --agent <name> --prompt-file <file>` runs a top-level `opencode run`
   session, prints the session id, captures the result, and emits the
-  attribution record. `--model <id>` overrides the lane for that call;
-  `--contract <name>` fails the dispatch non-zero when the result is empty
-  or malformed (`reference/delegated-result-contract.md`). Add
+  attribution record. `--model <id>` overrides the lane for that call. A
+  non-empty result is required with or without `--contract` — an empty final
+  result is a failed run; `--contract <name>` adds marker validation on top
+  (`reference/delegated-result-contract.md`). Add
   `--stream-out FILE`, `--stream-err FILE`, and `--heartbeat FILE` for live
   visibility (mandatory by contract for runs expected to exceed ~10 min) and
   `--allow-dirs PATH` (repeatable, least privilege) for any brief that
@@ -138,7 +139,12 @@ JSON (`.scratch/delegation/<agent>-<UTC>.json`) is the audit trail.
   the running shared service so the TUI event stream owns the child (§7).
   Orchestrator dispatch uses `--detach`: it returns pid/log/heartbeat/session
   file immediately and the child keeps writing those durable surfaces; the
-  completion observer still wakes the parent.
+  completion observer still wakes the parent. The orchestrator runs the
+  read-only restart-reconciliation sweep
+  (`python3 scripts/reconcile_dispatches.py --delegation-dir
+  .scratch/delegation --logs-dir logs`) at session start or on demand before
+  a new wave when it may own detached dispatches — see
+  `reference/subagent-supervision.md` §8.
 - While a delegated run is in flight, supervision follows RM-022
   (`scripts/watch_agent.py`): a stalled or blocking run is flagged within one
   poll. A dispatch wave runs under the session-tree guard
