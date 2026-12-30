@@ -34,6 +34,7 @@ Every ADR carries `## Status` with one of:
 | [ADR-0015](ADR-0015-observable-delegation.md) | Observable delegation — event-driven status, synthetic milestones, owner controls (supersedes RM-058's deferred progress choice) | accepted 2026-10-29 |
 | [ADR-0016](ADR-0016-opencode-upgrade-process.md) | Standardized OpenCode upgrades — one orchestrator, canary gate, prepared pin bump, drained apply | superseded by [ADR-0017](ADR-0017-supported-opencode-upgrade.md) 2026-11-02 |
 | [ADR-0017](ADR-0017-supported-opencode-upgrade.md) | Supported OpenCode install/upgrade path — yarn-global CLI, default config root, thin canary/pin check | accepted 2026-11-02 |
+| [ADR-0018](ADR-0018-detached-dispatch-durability.md) | Detached dispatch durability — recovery record + read-only reconciliation sweep | accepted 2026-12-30 |
 
 ## Where a decision goes
 

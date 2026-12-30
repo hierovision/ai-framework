@@ -33,6 +33,7 @@ DISPATCH = os.path.join(HERE, "dispatch_agent.py")
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import opencode_v2 as v2  # noqa: E402 - the marker contract owner
+import watch_agent  # noqa: E402 - HB_RE grammar owner
 
 # The stub mimics `opencode run --agent <n> --format json <prompt>`: a
 # newline-delimited JSON stream with `sessionID` on every event, `text`
@@ -935,6 +936,92 @@ def test_heartbeat_prompt_injection():
         shutil.rmtree(work, ignore_errors=True)
 
 
+def test_heartbeat_prompt_pins_utc_z_format():
+    """A1 (RM-044): fresh injection pins the UTC Z grammar to what the
+    watchdog's HB_RE parses, with the exact date command and a full example
+    line that reads as STEP (never RAW). Resume still skips the block."""
+    work = tempfile.mkdtemp(prefix="dispatch-hb-grammar-")
+    try:
+        hb = os.path.join(work, "progress.log")
+        dump = os.path.join(work, "prompt.dump")
+        r = _run("valid", extra=["--heartbeat", hb,
+                                 "--contract", "implement-handoff"],
+                 env_extra={"STUB_DUMP_PROMPT": dump})
+        assert r.rc == 0, (r.rc, r.stderr)
+        block = r.prompt_dump
+        assert "YYYY-MM-DDTHH:MM:SSZ" in block, block
+        assert "date -u +%Y-%m-%dT%H:%M:%SZ" in block, block
+        examples = [
+            line.strip() for line in block.splitlines()
+            if re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\s+STEP\b",
+                        line.strip())
+        ]
+        assert examples, f"no full example line in prompt block: {block!r}"
+        match = watch_agent.HB_RE.match(examples[0])
+        assert match is not None and match.group(2) == "STEP", examples[0]
+        example_hb = os.path.join(work, "example.log")
+        with open(example_hb, "w", encoding="utf-8") as fh:
+            fh.write(examples[0] + "\n")
+        parsed = watch_agent.read_heartbeat(example_hb)
+        tags = [tag for _ts, tag, _rest in parsed["entries"]]
+        assert "STEP" in tags, parsed
+        assert "RAW" not in tags, parsed
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def test_heartbeat_prompt_has_permission_fallback():
+    """A2 (RM-044): a restricted persona can satisfy the guidance by skipping
+    the heartbeat command instead of being auto-rejected; the dispatcher
+    envelope and read-only session observation remain available."""
+    work = tempfile.mkdtemp(prefix="dispatch-hb-fallback-")
+    try:
+        hb = os.path.join(work, "progress.log")
+        dump = os.path.join(work, "prompt.dump")
+        r = _run("valid", extra=["--heartbeat", hb,
+                                 "--contract", "implement-handoff"],
+                 env_extra={"STUB_DUMP_PROMPT": dump})
+        assert r.rc == 0, (r.rc, r.stderr)
+        flat = " ".join(r.prompt_dump.lower().split())
+        assert "permission ask or denial" in flat, r.prompt_dump
+        assert "do not attempt" in flat, r.prompt_dump
+        assert "continue the assigned task" in flat, r.prompt_dump
+        assert "dispatcher envelope" in flat, r.prompt_dump
+        assert "session observation" in flat, r.prompt_dump
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def test_empty_result_without_contract_is_failure():
+    """A3 (RM-044): an empty final result with a session ID and no --contract
+    is non-success (exit 1, outcome=failure, detail=empty result, one BLOCKED
+    empty result line); a non-empty no-contract result stays successful."""
+    work = tempfile.mkdtemp(prefix="dispatch-empty-nocontract-")
+    try:
+        hb = os.path.join(work, "progress.log")
+        r = _run("noresult", extra=["--heartbeat", hb])
+        assert r.rc == 1, (r.rc, r.stdout, r.stderr)
+        assert len(r.records) == 1, r.records
+        rec = r.records[0]
+        assert rec["kind"] == "agent", rec
+        assert rec["outcome"] == "failure", rec
+        assert rec["detail"] == "empty result", rec
+        assert r.result_exists, "result file was not written"
+        assert r.result_text == "", repr(r.result_text)
+        blocked = [l for l in _lines(r.heartbeat) if " BLOCKED " in l]
+        assert len(blocked) == 1 and "BLOCKED empty result" in blocked[0], \
+            r.heartbeat
+
+        hb2 = os.path.join(work, "nonempty.log")
+        r2 = _run("valid", extra=["--heartbeat", hb2])
+        assert r2.rc == 0, (r2.rc, r2.stdout, r2.stderr)
+        assert len(r2.records) == 1, r2.records
+        assert r2.records[0]["outcome"] == "success", r2.records
+        assert r2.records[0]["detail"] is None, r2.records
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 # --- AC6: preflight failures ------------------------------------------------
 
 def test_stream_open_failure_exits_2_before_launch():
@@ -1015,6 +1102,28 @@ def test_model_fallback_without_db():
         assert r3.records[0]["model"] == "opencode-go/kimi-k3.1-pro", r3.records
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def test_reference_docs_pin_heartbeat_and_result_contract():
+    """A4 (RM-044): the supervision reference pins the UTC-Z grammar and the
+    restricted-permission fallback; both run-vehicle docs state that a
+    non-empty result is required with or without --contract, while --contract
+    adds marker validation."""
+    sup = open(os.path.join(REPO, "reference", "subagent-supervision.md"),
+               encoding="utf-8").read()
+    teams = open(os.path.join(REPO, "reference", "agent-teams.md"),
+                 encoding="utf-8").read()
+    sup_flat = " ".join(sup.lower().split())
+    teams_flat = " ".join(teams.lower().split())
+    assert "YYYY-MM-DDTHH:MM:SSZ" in sup, sup
+    assert "date -u +%Y-%m-%dT%H:%M:%SZ" in sup, sup
+    assert "yyyy-mm-ddthh:mm:ssz" in sup_flat, sup
+    assert "permission" in sup_flat and "do not attempt" in sup_flat, sup
+    for name, flat in (("subagent-supervision", sup_flat),
+                       ("agent-teams", teams_flat)):
+        assert "non-empty" in flat, name
+        assert "--contract" in flat, name
+        assert "marker" in flat, name
 
 
 # --- AC12/AC13/AC14: grants + denial classification -------------------------
@@ -1536,17 +1645,17 @@ def test_profile_default_dispatch_still_joins_the_shared_service():
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _run_detached(mode, extra=None):
+def _run_detached(mode, extra=None, cwd=REPO, agent="architect"):
     """Launch a detached dispatch; the parent returns a handle, the child runs."""
     td = tempfile.mkdtemp(prefix="dispatch-detach-")
     bin_dir = _make_stub(td)
     prompt = os.path.join(td, "prompt.md")
     with open(prompt, "w", encoding="utf-8") as fh:
-        fh.write("Do the thing.")
+        fh.write("SECRET_PROMPT_MARKER_DO_NOT_STORE Do the thing.")
     out = os.path.join(td, "result.md")
     logs = os.path.join(td, "logs")
     hb = os.path.join(td, "progress.log")
-    cmd = [sys.executable, DISPATCH, "--agent", "architect",
+    cmd = [sys.executable, DISPATCH, "--agent", agent,
            "--prompt-file", prompt, "--out", out, "--logs-dir", logs,
            "--timeout", "20", "--heartbeat", hb] + list(extra or [])
     env = dict(os.environ)
@@ -1556,11 +1665,12 @@ def _run_detached(mode, extra=None):
     env.pop("OPENCODE_CONFIG_CONTENT", None)
     started = time.monotonic()
     proc = subprocess.run(cmd, capture_output=True, text=True, env=env,
-                          cwd=REPO, timeout=30)
+                          cwd=cwd, timeout=30)
     return SimpleNamespace(td=td, proc=proc, heartbeat=hb, result=out, logs=logs,
                            elapsed=time.monotonic() - started,
                            session_file=hb + ".session",
-                           log_file=hb + ".dispatch.log")
+                           log_file=hb + ".dispatch.log",
+                           recovery=hb + ".recovery.json")
 
 
 def test_detach_returns_a_handle_and_the_child_keeps_running():
@@ -1591,6 +1701,113 @@ def test_detach_returns_a_handle_and_the_child_keeps_running():
                 records += [json.loads(l) for l in
                             _read(os.path.join(r.logs, name)).splitlines() if l]
         assert len(records) == 1 and records[0]["outcome"] == "success", records
+    finally:
+        shutil.rmtree(r.td, ignore_errors=True)
+
+
+def _read_json(path):
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        return json.loads(_read(path))
+    except ValueError:
+        return None
+
+
+def test_detach_writes_recovery_identity():
+    """B1 (RM-062): a detached run writes the schema-v1 recovery record with
+    durable identity/process evidence and no prompt text; a pre-launch failure
+    leaves no false session identity."""
+    r = _run_detached("paced", ["--detach"])
+    try:
+        deadline = time.monotonic() + 20
+        rec = None
+        while time.monotonic() < deadline:
+            rec = _read_json(r.recovery)
+            if rec and rec.get("child_session") and "DONE" in _read(r.heartbeat):
+                break
+            time.sleep(0.1)
+        rec = _read_json(r.recovery)
+        assert rec is not None, "detached run wrote no recovery record"
+        required = {
+            "schema_version", "run_id", "created_at", "agent", "cwd",
+            "heartbeat", "prompt_file", "result", "logs_dir", "dispatch_log",
+            "session_file", "worktree", "branch", "wake_to", "wake_agent",
+            "server_mode", "child_session", "dispatcher", "opencode",
+        }
+        assert required <= set(rec), sorted(required - set(rec))
+        assert rec["schema_version"] == 1, rec
+        assert rec["agent"] == "architect", rec
+        assert rec["heartbeat"] == os.path.abspath(r.heartbeat), rec
+        assert rec["result"] == os.path.abspath(r.result), rec
+        assert rec["dispatch_log"] == os.path.abspath(r.log_file), rec
+        assert rec["session_file"] == os.path.abspath(r.session_file), rec
+        assert rec["child_session"] == "ses_stub_paced", rec
+        assert rec["server_mode"] in ("standalone", "shared"), rec
+        assert rec["worktree"] is None and rec["branch"] is None, rec
+        assert rec["wake_to"] is None and rec["wake_agent"] is None, rec
+        assert isinstance(rec["dispatcher"], dict), rec
+        assert rec["dispatcher"]["pid"] > 0, rec
+        assert rec["dispatcher"]["start_ticks"] is not None, rec
+        assert isinstance(rec["opencode"], dict), rec
+        assert rec["opencode"]["pid"] > 0, rec
+        assert rec["opencode"]["start_ticks"] is not None, rec
+        assert "SECRET_PROMPT_MARKER_DO_NOT_STORE" not in _read(r.recovery), \
+            "recovery record stores prompt text"
+    finally:
+        shutil.rmtree(r.td, ignore_errors=True)
+
+    repo = tempfile.mkdtemp(prefix="dispatch-detach-pre-")
+    try:
+        _init_repo(repo)
+        _git(repo, "checkout", "-b", "off-main")
+        rr = _run_detached("valid", ["--detach", "--worktree", "t1"], cwd=repo)
+        try:
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                if "not on main" in _read(rr.log_file):
+                    break
+                time.sleep(0.05)
+            assert "not on main" in _read(rr.log_file), _read(rr.log_file)
+            assert not os.path.isfile(rr.session_file), \
+                "pre-launch failure wrote a session identity"
+            rec2 = _read_json(rr.recovery)
+            assert rec2 is None or not rec2.get("child_session"), rec2
+        finally:
+            shutil.rmtree(rr.td, ignore_errors=True)
+    finally:
+        shutil.rmtree(repo, ignore_errors=True)
+
+
+def test_detach_recovery_preserves_single_run_record():
+    """B1 (RM-062): the recovery record's run_id equals the single emitted
+    kind=agent run-log record's existing run_id; the detached handle and
+    .session format stay compatible."""
+    r = _run_detached("paced", ["--detach"])
+    try:
+        assert r.proc.returncode == 0, (r.proc.returncode, r.proc.stderr)
+        assert "detached pid=" in r.proc.stdout, r.proc.stdout
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if "DONE" in _read(r.heartbeat) or "BLOCKED" in _read(r.heartbeat):
+                break
+            time.sleep(0.1)
+        rec = _read_json(r.recovery)
+        assert rec is not None, "recovery record missing"
+        records = []
+        if os.path.isdir(r.logs):
+            for name in sorted(os.listdir(r.logs)):
+                if name.endswith(".jsonl"):
+                    records += [json.loads(l) for l in
+                                _read(os.path.join(r.logs, name)).splitlines()
+                                if l.strip()]
+        assert len(records) == 1, records
+        assert records[0]["kind"] == "agent", records
+        assert records[0]["outcome"] == "success", records
+        assert records[0]["run_id"] == rec["run_id"], \
+            (records[0].get("run_id"), rec.get("run_id"))
+        assert _read(r.session_file).strip() == \
+            "session_id=ses_stub_paced", _read(r.session_file)
     finally:
         shutil.rmtree(r.td, ignore_errors=True)
 
