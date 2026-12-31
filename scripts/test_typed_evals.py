@@ -176,14 +176,30 @@ def test_check_typed_cli_exit_codes():
 def _make_skill(root, name, eval_entry):
     d = os.path.join(root, name)
     os.makedirs(os.path.join(d, "evals"), exist_ok=True)
+    os.makedirs(os.path.join(d, "references"), exist_ok=True)
     with open(os.path.join(d, "SKILL.md"), "w", encoding="utf-8") as fh:
         fh.write(
             "---\n"
             f"name: {name}\n"
             "description: A test skill used by the typed-eval suite.\n"
-            "---\n\n# Test\n")
+            "---\n\n# Test\n\n"
+            "See [references/use-cases.md](references/use-cases.md).\n")
     _write_json(os.path.join(d, "evals", "evals.json"),
                 {"skill_name": name, "evals": [eval_entry]})
+    eid = eval_entry.get("id", 1)
+    with open(os.path.join(d, "references", "use-cases.md"), "w",
+              encoding="utf-8") as fh:
+        fh.write(
+            "# Use cases — the inventory this skill serves\n\n"
+            "## The inventory\n\n"
+            "| # | Use case | Eval |\n"
+            "|---|---|---|\n"
+            f"| 1 | Exercise the typed-eval fixture | eval {eid} |\n\n"
+            "## Coverage math\n\n"
+            "1 mapped use cases / 1 total use cases = 100.00% inventory "
+            "coverage by mapping.\n\n"
+            "## Boundary notes\n\n"
+            "- Typed-eval validator fixture only.\n")
 
 
 def test_validate_skill_marker_and_expect_enforcement():

@@ -27,8 +27,9 @@ extend this inventory and the eval set in the same change.
 
 ## Coverage math
 
-8 evals / 8 use cases = 100% inventory coverage by mapping. The ≥80% library
-bar means: when a new use case is added here, the eval set must grow within
+8 mapped use cases / 8 total use cases = 100.00% inventory coverage by mapping.
+
+The ≥80% library bar means: when a new use case is added here, the eval set must grow within
 the same change (or the addition is deferred with a dated note and the mapping
 stays honest).
 

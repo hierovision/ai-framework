@@ -306,3 +306,4 @@ An audit pass is done, all at once, when:
   [../capturing-ui-evidence/references/evidence-schema.md](../capturing-ui-evidence/references/evidence-schema.md)
   — this skill reuses the symptom → source-rule lookup for contrast failures
   where real-browser CDP is available.
+- [references/use-cases.md](references/use-cases.md) — this skill's use-case inventory (the requests it serves, mapped to evals).

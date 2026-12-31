@@ -256,3 +256,4 @@ yourself.
   library itself.
 - Upstream: `../designing-architecture/references/plan-format.md` — the plan
   artifact contract this skill consumes.
+- [references/use-cases.md](references/use-cases.md) — this skill's use-case inventory (the requests it serves, mapped to evals).

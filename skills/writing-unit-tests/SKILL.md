@@ -287,3 +287,4 @@ driving the call, not this skill choosing to chain.
   [../debugging-test-failures/SKILL.md](../debugging-test-failures/SKILL.md)
   — class 2 (a test that can no longer fail is not a test) and class 4
   (determinism) are the patients this skill's discipline prevents.
+- [references/use-cases.md](references/use-cases.md) — this skill's use-case inventory (the requests it serves, mapped to evals).

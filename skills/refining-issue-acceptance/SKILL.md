@@ -180,3 +180,4 @@ the refined spec.
 - Downstream planning: [../designing-architecture/SKILL.md](../designing-architecture/SKILL.md)
   — turns this issue's AC into an approved implementation plan that
   `implementing-features` then executes.
+- [references/use-cases.md](references/use-cases.md) — this skill's use-case inventory (the requests it serves, mapped to evals).

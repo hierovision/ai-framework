@@ -22,7 +22,20 @@ validate_skill = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(validate_skill)
 
 FRONTMATTER = (
-    "---\nname: {name}\ndescription: marker validation fixture skill\n---\n\nbody\n"
+    "---\nname: {name}\ndescription: marker validation fixture skill\n---\n\n"
+    "body\n\nSee [references/use-cases.md](references/use-cases.md).\n"
+)
+
+_inventory = (
+    "# Use cases — the inventory this skill serves\n\n"
+    "## The inventory\n\n"
+    "| # | Use case | Eval |\n"
+    "|---|---|---|\n"
+    "| 1 | Run the marker fixture | eval {eid} |\n\n"
+    "## Coverage math\n\n"
+    "1 mapped use cases / 1 total use cases = 100.00% inventory coverage by mapping.\n\n"
+    "## Boundary notes\n\n"
+    "- Marker-rule tests only.\n"
 )
 
 
@@ -30,10 +43,15 @@ def _make_skill(name, evals):
     root = tempfile.mkdtemp(prefix="marker-skill-")
     d = os.path.join(root, name)
     os.makedirs(os.path.join(d, "evals"))
+    os.makedirs(os.path.join(d, "references"))
     with open(os.path.join(d, "SKILL.md"), "w", encoding="utf-8") as fh:
         fh.write(FRONTMATTER.format(name=name))
     with open(os.path.join(d, "evals", "evals.json"), "w", encoding="utf-8") as fh:
         json.dump({"evals": evals}, fh)
+    eid = evals[0]["id"] if evals else 1
+    with open(os.path.join(d, "references", "use-cases.md"), "w",
+              encoding="utf-8") as fh:
+        fh.write(_inventory.format(eid=eid))
     return d
 
 

@@ -230,3 +230,4 @@ diff.
   accessible-name/testid preference order, condition waits (never
   `waitForTimeout`), the auth-fixture session pattern, and the structural-
   verifier-when-no-browser precedent.
+- [references/use-cases.md](references/use-cases.md) — this skill's use-case inventory (the requests it serves, mapped to evals).

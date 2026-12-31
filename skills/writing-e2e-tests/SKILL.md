@@ -302,3 +302,4 @@ the call, not this skill choosing to chain.
   and the deploy skills — `deploying-to-azure-swa` captures
   `static_web_app_url` for exactly this. This skill writes the spec; it
   defers the deploy-time target to them.
+- [references/use-cases.md](references/use-cases.md) — this skill's use-case inventory (the requests it serves, mapped to evals).

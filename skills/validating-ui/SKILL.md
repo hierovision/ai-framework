@@ -217,3 +217,4 @@ handoff cites the screenshot for the human manual validation (or the
   — Vue dev-mode warn shapes as runtime defects, the v-for string-ref
   crash class + `stopAllPreviews` worked example, the leave-transition
   teardown trap + layer mapping, project-side override pattern.
+- [references/use-cases.md](references/use-cases.md) — this skill's use-case inventory (the requests it serves, mapped to evals).

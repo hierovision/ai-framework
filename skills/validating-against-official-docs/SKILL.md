@@ -121,3 +121,4 @@ etc.). The validation is read-only on the artifact, diagnosis only.
   them and must be re-validated against the live doc when a deprecation or
   version change is suspected (see `reference/model-routing.md` Deprecation
   watch for the cadence habit).
+- [references/use-cases.md](references/use-cases.md) — this skill's use-case inventory (the requests it serves, mapped to evals).

@@ -376,3 +376,4 @@ the debugger does not rewrite prior plan sections, only appends.
   [../designing-architecture/references/plan-format.md](../designing-architecture/references/plan-format.md)
   — the `## History` section this skill appends to, and the
   contract-breaking posture class 3 shares with `implementing-features`.
+- [references/use-cases.md](references/use-cases.md) — this skill's use-case inventory (the requests it serves, mapped to evals).

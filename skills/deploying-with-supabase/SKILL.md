@@ -154,3 +154,4 @@ db push`** — a migration is stateful; the user approves, then an
 - Supabase docs: *CLI Reference*, *Database Migrations*, *Branching*
   (authoritative for any field this skill summarizes — verify against
   current docs via `validating-against-official-docs` when in doubt).
+- [references/use-cases.md](references/use-cases.md) — this skill's use-case inventory (the requests it serves, mapped to evals).

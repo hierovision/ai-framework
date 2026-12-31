@@ -121,3 +121,7 @@ All consumers are out-of-band, on schedule or on demand — never per turn:
 - **Do NOT keep logs forever.** Prune (default 30d); only rolled-up
   aggregates persist.
 - **Do NOT send logs to any external service / database.** File-based only.
+
+## References
+
+- [references/use-cases.md](references/use-cases.md) — this skill's use-case inventory (the requests it serves, mapped to evals).

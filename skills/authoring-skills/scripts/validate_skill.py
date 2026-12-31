@@ -18,6 +18,11 @@ Checks (spec = opencode Agent Skills + library conventions):
   at most one `"default": true`; `"core": true` only on the default or first
   eval in file order; the six core skills must carry `"core": true`
 - reference files >100 lines: warn if no '## Contents' TOC heading
+- use-case inventory (RM-030): `references/use-cases.md` exists, SKILL.md
+  links it, the table maps rows to known eval IDs, coverage math is canonical
+  and at/above 80% unless a dated exemption covers exact unmapped rows, and
+  boundary notes are present (owns the parser in
+  check_use_case_inventories.py)
 
 Exit 0 = all skills pass (warnings allowed); exit 1 = any error.
 """
@@ -53,6 +58,13 @@ try:
     from check_typed_evals import validate_expect, has_expect  # noqa: E402
 except Exception:  # pragma: no cover - defensive: repo scripts always present
     validate_expect = has_expect = None
+
+# RM-030: the per-skill use-case inventory contract is owned by
+# check_use_case_inventories.py (single mechanical authority, imported here so
+# direct validation, pre-commit, and CI cannot drift).
+if os.path.dirname(os.path.realpath(__file__)) not in sys.path:
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from check_use_case_inventories import validate_inventory  # noqa: E402
 
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
@@ -176,6 +188,10 @@ def validate(skill_dir):
                 content = open(p, encoding="utf-8").read()
                 if content.count("\n") > 100 and "## Contents" not in content:
                     warnings.append(f"{os.path.relpath(p, skill_dir)} >100 lines without a '## Contents' TOC")
+
+    # RM-030: every skill carries a use-case inventory (or a narrow dated
+    # exemption) and links it from SKILL.md.
+    errors.extend(validate_inventory(skill_dir))
 
     return errors, warnings
 

@@ -23,12 +23,11 @@ inventory and the eval set in the same change.
 | 4 | Enforce artifact authority: fix a triage call made from the lossy JSON export and regenerate the derived artifacts from the canonical prose | eval 4 |
 | 5 | Apply known-non-finding precedence without dressing a scope/configuration/dependency close as a non-finding | eval 5 |
 | 6 | Draft-first without a maintainer: tag every claim, collect open questions with proposed answers, fabricate no maintainer position, publish under an honest status | eval 6 |
-| 7 | Refresh an existing model when a change trigger fires (new surface, new context, new dependency, changed default) and re-run the affected backtest | *(none — dated deferral below)* |
+| 7 | Refresh an existing model when a change trigger fires (new surface, new context, new dependency, changed default) and re-run the affected backtest | *(none — dated gap below)* |
 
 ## Coverage math
 
-6 evals mapped / 7 use cases = 86% inventory coverage by mapping, above the
-≥80% library bar.
+6 mapped use cases / 7 total use cases = 85.71% inventory coverage by mapping.
 
 ## Known gaps (dated)
 
