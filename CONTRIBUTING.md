@@ -34,6 +34,7 @@ ADR-0005 — the full details live in `reference/three-layer-gating.md`):
 
 ```
 python3 skills/authoring-skills/scripts/validate_skill.py --all
+python3 skills/authoring-skills/scripts/test_use_case_inventories.py
 python3 scripts/check_typed_evals.py --base main
 python3 scripts/test_changed_files.py && python3 scripts/test_eval_report.py \
   && python3 scripts/test_eval_workflows.py && python3 scripts/test_quarantine.py \
@@ -44,6 +45,11 @@ node skills/refining-issue-acceptance/evals/fixtures/unit.test.mjs
 bash -n install.sh
 python3 -m yamllint -c .yamllint.yaml .github/workflows/
 ```
+
+Every skill carries a `references/use-cases.md` use-case inventory (or a
+narrow dated exemption), linked from `SKILL.md` and enforced by
+`validate_skill.py`; the format lives in
+`skills/authoring-skills/references/use-case-inventory-format.md`.
 
 The required PR eval check additionally runs the changed skills' canaries
 (`eval-per-change.yml`); the weekly full suite

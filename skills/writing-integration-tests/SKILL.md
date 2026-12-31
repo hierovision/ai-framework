@@ -265,3 +265,4 @@ this skill choosing to chain.
   (determinism / shared state) are the patients this skill's discipline
   prevents; the RLS-silently-returns-empty diagnosis and the
   no-service-role-bypass rule are the security-seam doctrine.
+- [references/use-cases.md](references/use-cases.md) — this skill's use-case inventory (the requests it serves, mapped to evals).

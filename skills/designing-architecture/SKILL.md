@@ -293,3 +293,4 @@ it declares success from a written, verifiable, approved plan artifact.
   auth (`@supabase/ssr`), and the hybrid server/client data-access
   pattern for Next.js App Router + Supabase stacks. Read at Step 3 when
   the project's rules file declares stack `nextjs-supabase`.
+- [references/use-cases.md](references/use-cases.md) — this skill's use-case inventory (the requests it serves, mapped to evals).

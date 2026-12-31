@@ -374,3 +374,4 @@ triage, not by this skill."
   delegated-result contract. Cite at the call site when invoking a
   lens; the contract is non-negotiable (empty / malformed result =
   failed run).
+- [references/use-cases.md](references/use-cases.md) — this skill's use-case inventory (the requests it serves, mapped to evals).

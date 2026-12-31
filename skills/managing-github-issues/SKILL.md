@@ -196,3 +196,4 @@ extraction rule:
   — once an issue exists, turn its source checklist into observable,
   test-tagged acceptance criteria. The full chain is
   triage → issues → refine → design → implement → review.
+- [references/use-cases.md](references/use-cases.md) — this skill's use-case inventory (the requests it serves, mapped to evals).

@@ -275,3 +275,4 @@ names that source, not a permanent open issue.
   issues by project key. Read only when a live Jira fetch is required.
 - [references/stacks/github.md](references/stacks/github.md) — fetching
   GitHub issues via `gh`. Read only when a live GitHub fetch is required.
+- [references/use-cases.md](references/use-cases.md) — this skill's use-case inventory (the requests it serves, mapped to evals).

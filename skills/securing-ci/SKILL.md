@@ -122,3 +122,4 @@ approves, then an `implementing-features` pass applies it (or a
 - GitHub docs: *Security hardening for GitHub Actions* (authoritative for
   any field this skill summarizes — verify against current docs via
   `validating-against-official-docs` when in doubt).
+- [references/use-cases.md](references/use-cases.md) — this skill's use-case inventory (the requests it serves, mapped to evals).

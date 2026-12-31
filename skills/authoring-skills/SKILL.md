@@ -373,6 +373,12 @@ These apply to every skill in this library, on top of the general guidance:
   A fresh agent operating inside a project repo defaults to project-
   relative reading.
 - **Evals are mandatory**: no skill merges without `evals/evals.json`.
+- **Use-case inventory mandatory**: every skill carries
+  `references/use-cases.md` (the behavior-level requests it serves, mapped to
+  evals) and links it from SKILL.md; coverage is mapped rows / total rows, and
+  below 80% requires a narrow dated exemption. The format lives in
+  [references/use-case-inventory-format.md](references/use-case-inventory-format.md);
+  `validate_skill.py` enforces it via `check_use_case_inventories.py`.
 - **Roles, not model IDs**: skills say "escalate to the `planner` role",
   never "use glm-5.2". Bindings live only in `reference/model-routing.md`.
 - **No volatile facts in skill bodies**: prices, model names, deprecation
@@ -438,3 +444,8 @@ Imperative form. Third-person descriptions (they inject into the system
 prompt). Consistent terminology — one term per concept throughout. Concrete
 examples over abstract explanation. Provide one default approach with an
 escape hatch, not a menu of options. Forward-slash paths only.
+
+## References
+
+- [references/use-case-inventory-format.md](references/use-case-inventory-format.md) — the canonical use-case inventory format, coverage formula, deferred-mapping rule, dated-gap and exemption contract, valid/invalid examples, and validator command.
+- [references/use-cases.md](references/use-cases.md) — this skill's own use-case inventory.

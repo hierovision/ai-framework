@@ -198,3 +198,7 @@ Report the version, tag, draft URL, and that publishing still needs approval.
 `scripts/collect-release-inputs.sh` — execute it (do not read it as reference)
 from the target repo to print the last tag, the commit subjects since, and a
 suggested bump. Resolved against this skill's own directory, not the project's.
+
+## References
+
+- [references/use-cases.md](references/use-cases.md) — this skill's use-case inventory (the requests it serves, mapped to evals).

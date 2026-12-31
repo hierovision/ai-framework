@@ -428,3 +428,4 @@ This skill is an **implement-class** skill (it edits source), reusing the
 - The vision-critic tiering (`vision-critic-fast` per iteration,
   `vision-critic-final` for sign-off) and the roles-not-model-IDs rule live in
   repo-root [../../reference/model-routing.md](../../reference/model-routing.md).
+- [references/use-cases.md](references/use-cases.md) — this skill's use-case inventory (the requests it serves, mapped to evals).

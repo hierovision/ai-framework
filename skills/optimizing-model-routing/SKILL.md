@@ -182,3 +182,4 @@ part of the approval, not an argument to relitigate:
   and how to derive the skill → role map. Read at Step 4.
 - [scripts/verify_rebind.py](scripts/verify_rebind.py) — execute at
   Step 8 with a generated expectation JSON; exit 0 gates the pass.
+- [references/use-cases.md](references/use-cases.md) — this skill's use-case inventory (the requests it serves, mapped to evals).

@@ -69,6 +69,7 @@ jobs:
           python3 skills/observing-runs/scripts/test_log.py
           python3 skills/observing-runs/scripts/test_prune.py
           python3 skills/authoring-skills/scripts/test_runner.py
+          python3 skills/authoring-skills/scripts/test_use_case_inventories.py
           python3 scripts/test_eval_report.py
           python3 scripts/test_typed_evals.py
           python3 scripts/test_registry.py

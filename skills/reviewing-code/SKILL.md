@@ -375,3 +375,4 @@ refused review. Reopen Step 4.
   secret / supply-chain posture against
   [../securing-ci/SKILL.md](../securing-ci/SKILL.md) — the producer and
   security-discipline siblings of this review.
+- [references/use-cases.md](references/use-cases.md) — this skill's use-case inventory (the requests it serves, mapped to evals).
